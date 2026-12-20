@@ -9,6 +9,8 @@
 //  and file size so reopening a clip is instant.
 //
 
+import AVFoundation
+import CoreGraphics
 import Foundation
 
 nonisolated enum MediaProxyError: LocalizedError {
@@ -85,74 +87,47 @@ nonisolated enum MediaProxy {
         fm.createFile(atPath: errLog.path, contents: nil)
         defer { try? fm.removeItem(at: errLog) }
 
-        let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = ffmpeg
-            // Even-dimension scale filter is a no-op for standard videos and prevents libx264
-            // errors on odd-sized screen recordings; yuv420p guarantees AVFoundation compatibility.
-            process.arguments = [
-                "-hide_banner",
-                "-loglevel", "error",
-                "-y",
-                "-i", sourceURL.path,
-                "-map", "0:v:0",
-                "-map", "0:a:0?",
-                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "17",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                temp.path,
-            ]
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            if let errHandle = try? FileHandle(forWritingTo: errLog) {
-                process.standardError = errHandle
-                process.terminationHandler = { proc in
-                    try? errHandle.close()
-                    continuation.resume(returning: proc.terminationStatus)
-                }
-            } else {
-                process.standardError = FileHandle.nullDevice
-                process.terminationHandler = { proc in
-                    continuation.resume(returning: proc.terminationStatus)
-                }
-            }
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: MediaProxyError.transcodeFailed(error.localizedDescription))
-            }
-        }
-
-        guard exitStatus == 0,
-              let attrs = try? fm.attributesOfItem(atPath: temp.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else {
-            let errText = ((try? String(contentsOf: errLog, encoding: .utf8)) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            try? fm.removeItem(at: temp)
-            let summary = errText.split(separator: "\n").suffix(3).joined(separator: " ")
-            throw MediaProxyError.transcodeFailed(summary)
-        }
+        let args = [
+            "-hide_banner",
+            "-loglevel", "error",
+            "-fflags", "+genpts",
+            "-y",
+            "-i", sourceURL.path,
+            "-map", "0:v:0",
+            "-map", "0:a:0?",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264",
+            "-preset", "fast",
+            "-crf", "17",
+            "-pix_fmt", "yuv420p",
+            "-avoid_negative_ts", "make_zero",
+            "-movflags", "+faststart",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            temp.path,
+        ]
+        try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
 
         try? fm.removeItem(at: output)
         try fm.moveItem(at: temp, to: output)
         return output
     }
 
-    /// Re-encodes an exported MP4 with controlled CRF bitrate via local ffmpeg so output
+    /// Re-encodes an exported MP4/MOV with controlled CRF bitrate via local ffmpeg so output
     /// sizes stay reasonable instead of ballooning under AVAssetExportPresetHighestQuality.
     /// Returns nil when ffmpeg is unavailable or the profile requests native max quality.
-    static func compressMP4(inputURL: URL, quality: ExportQuality, muteAudio: Bool) async throws -> URL? {
+    static func compressMP4(
+        inputURL: URL,
+        quality: ExportQuality,
+        muteAudio: Bool,
+        outputExtension: String = "mp4"
+    ) async throws -> URL? {
         guard quality != .h264Highest, let ffmpeg = findFFmpeg() else { return nil }
 
         let fm = FileManager.default
+        let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
         let token = UUID().uuidString
-        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperEncode-\(token).mp4")
+        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperEncode-\(token).\(ext)")
         let errLog = fm.temporaryDirectory.appendingPathComponent("VideoClipperEncode-\(token).log")
         try? fm.removeItem(at: temp)
         try? fm.removeItem(at: errLog)
@@ -167,6 +142,154 @@ nonisolated enum MediaProxy {
         if !muteAudio {
             args.append(contentsOf: ["-map", "0:a:0?"])
         }
+        appendCodecArgs(to: &args, quality: quality, muteAudio: muteAudio)
+        args.append(contentsOf: ["-movflags", "+faststart", temp.path])
+
+        try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
+        return temp
+    }
+
+    /// Direct ffmpeg export fallback used when AVFoundation throws errors such as
+    /// `Invalid sample cursor` on unusual MP4/MOV timestamp or edit-list layouts.
+    static func exportWithFFmpeg(
+        sourceURL: URL,
+        timeRange: CMTimeRange,
+        rotationQuarters: Int,
+        cropRect: CGRect?,
+        muteAudio: Bool,
+        outputShortEdge: CGFloat?,
+        lockedAspect: CGFloat?,
+        quality: ExportQuality,
+        outputExtension: String = "mp4"
+    ) async throws -> URL {
+        guard let ffmpeg = findFFmpeg() else {
+            let ext = sourceURL.pathExtension.isEmpty ? "video" : sourceURL.pathExtension.lowercased()
+            throw MediaProxyError.ffmpegNotFound(ext)
+        }
+
+        let fm = FileManager.default
+        let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
+        let token = UUID().uuidString
+        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperFFExport-\(token).\(ext)")
+        let errLog = fm.temporaryDirectory.appendingPathComponent("VideoClipperFFExport-\(token).log")
+        try? fm.removeItem(at: temp)
+        try? fm.removeItem(at: errLog)
+        fm.createFile(atPath: errLog.path, contents: nil)
+        defer { try? fm.removeItem(at: errLog) }
+
+        let startSec = max(0, timeRange.start.seconds)
+        let durSec = max(0, timeRange.duration.seconds)
+
+        var args: [String] = [
+            "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-y",
+        ]
+        // Fast coarse input seek + accurate output seek avoids long scans on big files.
+        let coarseSeek = max(0, startSec - 2.0)
+        let fineSeek = startSec - coarseSeek
+        if coarseSeek > 0.05 {
+            args.append(contentsOf: ["-ss", String(format: "%.6f", coarseSeek)])
+        }
+        args.append(contentsOf: ["-i", sourceURL.path])
+        if fineSeek > 0.001 {
+            args.append(contentsOf: ["-ss", String(format: "%.6f", fineSeek)])
+        }
+        if durSec > 0.01 {
+            args.append(contentsOf: ["-t", String(format: "%.6f", durSec)])
+        }
+        args.append(contentsOf: ["-map", "0:v:0"])
+        if !muteAudio {
+            args.append(contentsOf: ["-map", "0:a:0?"])
+        }
+
+        var filters: [String] = []
+        let quarters = ((rotationQuarters % 4) + 4) % 4
+        switch quarters {
+        case 1: filters.append("transpose=1")
+        case 2: filters.append("transpose=1,transpose=1")
+        case 3: filters.append("transpose=2")
+        default: break
+        }
+        if let cropRect, !EditMath.isIdentityCrop(cropRect) {
+            let x = max(0, min(1, cropRect.minX))
+            let y = max(0, min(1, cropRect.minY))
+            let w = max(0.01, min(1 - x, cropRect.width))
+            let h = max(0.01, min(1 - y, cropRect.height))
+            filters.append(String(
+                format: "crop=max(2\\,trunc(iw*%.6f/2)*2):max(2\\,trunc(ih*%.6f/2)*2):trunc(iw*%.6f/2)*2:trunc(ih*%.6f/2)*2",
+                w, h, x, y
+            ))
+        }
+        if let shortEdge = outputShortEdge, shortEdge > 0 {
+            if let baseSize = await probeVideoSize(sourceURL: sourceURL, ffmpeg: ffmpeg) {
+                let out = EditMath.outputDimensions(
+                    baseSize: baseSize,
+                    rotationQuarters: quarters,
+                    cropRect: cropRect ?? EditMath.identityCrop,
+                    shortEdge: shortEdge,
+                    lockedAspect: lockedAspect
+                )
+                let ow = max(2, Int(out.width.rounded()) / 2 * 2)
+                let oh = max(2, Int(out.height.rounded()) / 2 * 2)
+                filters.append("scale=\(ow):\(oh)")
+            }
+        }
+        filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+        args.append(contentsOf: ["-vf", filters.joined(separator: ",")])
+
+        appendCodecArgs(to: &args, quality: quality, muteAudio: muteAudio)
+        args.append(contentsOf: ["-avoid_negative_ts", "make_zero", "-movflags", "+faststart", temp.path])
+
+        try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
+        return temp
+    }
+
+    private static func probeVideoSize(sourceURL: URL, ffmpeg: URL) async -> CGSize? {
+        let asset = AVURLAsset(url: sourceURL)
+        if let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
+           let nat = try? await vTrack.load(.naturalSize),
+           let pref = try? await vTrack.load(.preferredTransform) {
+            let resolved = nat.applying(pref)
+            let w = abs(resolved.width), h = abs(resolved.height)
+            if w > 0 && h > 0 { return CGSize(width: w, height: h) }
+        }
+        let ffprobe = ffmpeg.deletingLastPathComponent().appendingPathComponent("ffprobe")
+        guard FileManager.default.isExecutableFile(atPath: ffprobe.path) else { return nil }
+        return await withCheckedContinuation { continuation in
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = ffprobe
+            process.arguments = [
+                "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "csv=p=0:s=x", sourceURL.path,
+            ]
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            process.terminationHandler = { proc in
+                guard proc.terminationStatus == 0 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let text = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let parts = text.split(separator: "x").compactMap { Double($0) }
+                if parts.count == 2, parts[0] > 0, parts[1] > 0 {
+                    continuation.resume(returning: CGSize(width: parts[0], height: parts[1]))
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(returning: nil)
+            }
+        }
+    }
+
+    private static func appendCodecArgs(to args: inout [String], quality: ExportQuality, muteAudio: Bool) {
         switch quality {
         case .h264Balanced:
             args.append(contentsOf: ["-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p"])
@@ -175,15 +298,17 @@ nonisolated enum MediaProxy {
         case .hevcCompact:
             args.append(contentsOf: ["-c:v", "libx265", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-x265-params", "log-level=error"])
         case .h264Highest:
-            return nil
+            args.append(contentsOf: ["-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p"])
         }
         if muteAudio {
             args.append("-an")
         } else {
             args.append(contentsOf: ["-c:a", "aac", "-b:a", "128k"])
         }
-        args.append(contentsOf: ["-movflags", "+faststart", temp.path])
+    }
 
+    private static func runFFmpeg(ffmpeg: URL, args: [String], outputURL: URL, errLog: URL) async throws {
+        let fm = FileManager.default
         let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = ffmpeg
@@ -210,14 +335,13 @@ nonisolated enum MediaProxy {
         }
 
         guard exitStatus == 0,
-              let attrs = try? fm.attributesOfItem(atPath: temp.path),
+              let attrs = try? fm.attributesOfItem(atPath: outputURL.path),
               let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else {
             let errText = ((try? String(contentsOf: errLog, encoding: .utf8)) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            try? fm.removeItem(at: temp)
+            try? fm.removeItem(at: outputURL)
             let summary = errText.split(separator: "\n").suffix(3).joined(separator: " ")
             throw MediaProxyError.transcodeFailed(summary)
         }
-        return temp
     }
 }

@@ -1128,24 +1128,32 @@ final class AppModel {
     }
 
     func canExport(_ clip: Clip) -> Bool {
-        clip.hasEdits || settings.exportScale != .original
+        let ext = clip.url.pathExtension.lowercased()
+        let needsMP4Conversion = (ext != "mp4") || (clip.proxyURL != nil)
+        return clip.hasEdits || settings.exportScale != .original || needsMP4Conversion
     }
 
     /// True when export takes the instant lossless passthrough path (zero re-encode).
     func isLosslessExport(_ clip: Clip) -> Bool {
-        !clip.hasActiveTimeline && !clip.isCropped && settings.exportScale == .original
+        !clip.hasActiveTimeline && !clip.isCropped && settings.exportScale == .original && clip.proxyURL == nil
+    }
+
+    /// True when the source container extension matches an exportable container (.mp4/.m4v/.mov),
+    /// allowing safe atomic in-place overwrite (including proxy-backed .mp4/.mov files).
+    func isInPlaceOverwriteSupported(_ clip: Clip) -> Bool {
+        ["mp4", "m4v", "mov"].contains(clip.url.pathExtension.lowercased())
     }
 
     func canOverwriteOriginal(_ clip: Clip) -> Bool {
-        clip.isLoaded && canExport(clip) && !clip.exportState.isExporting
+        clip.isLoaded && canExport(clip) && !clip.exportState.isExporting && isInPlaceOverwriteSupported(clip)
     }
 
     func requestOverwriteOriginal() {
-        guard let clip = selectedClip, canOverwriteOriginal(clip) else { return }
-        let ext = clip.url.pathExtension.lowercased()
-        if clip.proxyURL != nil || !["mp4", "m4v", "mov"].contains(ext) {
+        guard let clip = selectedClip, clip.isLoaded, canExport(clip), !clip.exportState.isExporting else { return }
+        if !isInPlaceOverwriteSupported(clip) {
+            let ext = clip.url.pathExtension.lowercased()
             let label = ext.isEmpty ? "this file" : ".\(ext)"
-            errorMessage = "Cannot overwrite \(label) in place because export writes MP4/MOV. Use Export As… instead."
+            errorMessage = "In-place overwrite supports .mp4, .m4v, and .mov. Use Save MP4 Copy or Export As… to convert \(label) to MP4."
             return
         }
         showOverwriteOriginalAlert = true
@@ -1276,13 +1284,13 @@ final class AppModel {
             return
         }
         if !chooseDestination, !forceWorkingCopy, settings.defaultExportMode == .overwriteOriginal {
-            let ext = clip.url.pathExtension.lowercased()
-            if clip.proxyURL != nil || !["mp4", "m4v", "mov"].contains(ext) {
-                let label = ext.isEmpty ? "this file" : ".\(ext)"
-                errorMessage = "Cannot overwrite \(label) in place because export writes MP4/MOV. Use Export As… instead."
-                return
+            // Overwrite .mp4/.m4v/.mov in place (even if proxy-backed); for non-MP4/MOV
+            // containers (.webm/.mkv/etc.), seamlessly convert & save as an .mp4 copy.
+            if isInPlaceOverwriteSupported(clip) {
+                performExport(clip, chooseDestination: false, overwriteOriginal: true)
+            } else {
+                performExport(clip, chooseDestination: false, overwriteOriginal: false)
             }
-            performExport(clip, chooseDestination: false, overwriteOriginal: true)
             return
         }
         if !chooseDestination, clip.workingOutputURL == nil, !settings.exportSettingsConfirmed {
@@ -1310,13 +1318,16 @@ final class AppModel {
         let muteAudio = clip.removeAudioOnExport
         let outputShortEdge = settings.exportScale.shortEdge
         let quality = settings.exportQuality
+        let srcExt = clip.url.pathExtension.lowercased()
+        let preferredExt = (overwriteOriginal && srcExt == "mov") ? "mov" : "mp4"
         Task {
             do {
                 let temp = try await ClipEditExporter.export(
                     sourceURL: clip.mediaURL, timeRange: range,
                     rotationQuarters: quarters, cropRect: crop,
                     muteAudio: muteAudio, outputShortEdge: outputShortEdge,
-                    lockedAspect: lockedAspect, quality: quality)
+                    lockedAspect: lockedAspect, quality: quality,
+                    preferredOutputExtension: preferredExt)
                 if overwriteOriginal {
                     try await self.finishOverwriteOriginal(clip, temp: temp)
                     return

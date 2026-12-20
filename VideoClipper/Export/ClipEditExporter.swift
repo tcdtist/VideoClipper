@@ -38,12 +38,16 @@ nonisolated enum ClipEditExporter {
         muteAudio: Bool = false,
         outputShortEdge: CGFloat? = nil,
         lockedAspect: CGFloat? = nil,
-        quality: ExportQuality = .h264Highest
+        quality: ExportQuality = .h264Highest,
+        preferredOutputExtension: String? = nil
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard try await asset.loadTracks(withMediaType: .video).first != nil else {
             throw ClipEditError.noVideoTrack
         }
+
+        let targetExt = (preferredOutputExtension?.lowercased() == "mov") ? "mov" : "mp4"
+        let targetFileType: AVFileType = targetExt == "mov" ? .mov : .mp4
 
         // Lossless fast-path: when there is NO crop and NO scale (only trim, rotation,
         // and/or stripping audio), remux via passthrough without re-encoding (0% CPU fan,
@@ -63,75 +67,90 @@ nonisolated enum ClipEditExporter {
                     sourceURL: sourceURL,
                     timeRange: coversFullClip ? nil : safeTrimRange,
                     rotationQuarters: quarters,
-                    muteAudio: muteAudio)
+                    muteAudio: muteAudio,
+                    outputExtension: targetExt)
                 AppLog.export.info("export: lossless fast-path succeeded (trim=\(!coversFullClip, privacy: .public), quarters=\(quarters, privacy: .public), mute=\(muteAudio, privacy: .public))")
                 return url
             } catch {
-                // Passthrough can fail for unusual codecs/containers — fall through to
-                // the standard re-encode so the save still succeeds.
+                // Passthrough can fail for unusual codecs/containers (e.g. Invalid sample cursor) —
+                // fall through to standard re-encode / ffmpeg fallback so the save still succeeds.
                 AppLog.export.error("export: lossless fast-path failed (\(error.localizedDescription, privacy: .public)); re-encoding")
             }
         }
 
-        let exportAsset: AVAsset
-        let exportRange: CMTimeRange
-        if muteAudio {
-            // Build a video-only composition limited to timeRange so the output contains
-            // zero audio tracks. Keep `asset` retained until export completes.
-            guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first else {
-                throw ClipEditError.noVideoTrack
+        do {
+            let exportAsset: AVAsset
+            let exportRange: CMTimeRange
+            if muteAudio {
+                guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first else {
+                    throw ClipEditError.noVideoTrack
+                }
+                let composition = AVMutableComposition()
+                guard let videoTrack = composition.addMutableTrack(
+                    withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                    throw ClipEditError.cannotCreateExportSession
+                }
+                try videoTrack.insertTimeRange(safeTrimRange, of: sourceVideo, at: .zero)
+                videoTrack.preferredTransform = try await sourceVideo.load(.preferredTransform)
+                exportAsset = composition
+                exportRange = CMTimeRange(start: .zero, duration: composition.duration)
+            } else {
+                exportAsset = asset
+                exportRange = safeTrimRange
             }
-            let composition = AVMutableComposition()
-            guard let videoTrack = composition.addMutableTrack(
-                withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+
+            let nativePreset: String = switch quality {
+            case .h264Compact:
+                MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetMediumQuality : AVAssetExportPresetHighestQuality
+            case .hevcCompact:
+                MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+            case .h264Balanced, .h264Highest:
+                AVAssetExportPresetHighestQuality
+            }
+            guard let exportSession = AVAssetExportSession(asset: exportAsset, presetName: nativePreset) else {
                 throw ClipEditError.cannotCreateExportSession
             }
-            let safeRange = CMTimeRangeGetIntersection(
-                timeRange, otherRange: CMTimeRange(start: .zero, duration: assetDuration))
-            try videoTrack.insertTimeRange(safeRange, of: sourceVideo, at: .zero)
-            videoTrack.preferredTransform = try await sourceVideo.load(.preferredTransform)
-            exportAsset = composition
-            exportRange = CMTimeRange(start: .zero, duration: composition.duration)
-        } else {
-            exportAsset = asset
-            exportRange = timeRange
-        }
+            exportSession.timeRange = exportRange
 
-        let nativePreset: String = switch quality {
-        case .h264Compact:
-            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetMediumQuality : AVAssetExportPresetHighestQuality
-        case .hevcCompact:
-            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
-        case .h264Balanced, .h264Highest:
-            AVAssetExportPresetHighestQuality
-        }
-        guard let exportSession = AVAssetExportSession(asset: exportAsset, presetName: nativePreset) else {
-            throw ClipEditError.cannotCreateExportSession
-        }
-        exportSession.timeRange = exportRange
+            if let videoComposition = await makeVideoComposition(
+                asset: exportAsset,
+                rotationQuarters: rotationQuarters,
+                cropRect: cropRect,
+                outputShortEdge: outputShortEdge,
+                lockedAspect: lockedAspect
+            ) {
+                exportSession.videoComposition = videoComposition
+            }
 
-        if let videoComposition = await makeVideoComposition(
-            asset: exportAsset,
-            rotationQuarters: rotationQuarters,
-            cropRect: cropRect,
-            outputShortEdge: outputShortEdge,
-            lockedAspect: lockedAspect
-        ) {
-            exportSession.videoComposition = videoComposition
-        }
-
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).mp4")
-        try? FileManager.default.removeItem(at: outputURL)
-
-        try await exportSession.export(to: outputURL, as: .mp4)
-
-        if let compressed = try await MediaProxy.compressMP4(
-            inputURL: outputURL, quality: quality, muteAudio: muteAudio) {
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).\(targetExt)")
             try? FileManager.default.removeItem(at: outputURL)
-            return compressed
+
+            try await exportSession.export(to: outputURL, as: targetFileType)
+
+            if let compressed = try await MediaProxy.compressMP4(
+                inputURL: outputURL, quality: quality, muteAudio: muteAudio, outputExtension: targetExt) {
+                try? FileManager.default.removeItem(at: outputURL)
+                return compressed
+            }
+            return outputURL
+        } catch {
+            // CoreMedia / AVAssetExportSession can fail with `Invalid sample cursor` on MP4s
+            // with quirky sample tables or edit lists. Fall back cleanly to local ffmpeg.
+            guard MediaProxy.findFFmpeg() != nil else { throw error }
+            AppLog.export.error("export: AVAssetExportSession failed (\(error.localizedDescription, privacy: .public)); retrying via ffmpeg")
+            return try await MediaProxy.exportWithFFmpeg(
+                sourceURL: sourceURL,
+                timeRange: safeTrimRange,
+                rotationQuarters: quarters,
+                cropRect: cropRect,
+                muteAudio: muteAudio,
+                outputShortEdge: outputShortEdge,
+                lockedAspect: lockedAspect,
+                quality: quality,
+                outputExtension: targetExt
+            )
         }
-        return outputURL
     }
 
     /// Lossless trim, rotation, and/or audio-strip export via passthrough remuxing.
@@ -142,47 +161,57 @@ nonisolated enum ClipEditExporter {
         sourceURL: URL,
         timeRange: CMTimeRange?,
         rotationQuarters quarters: Int,
-        muteAudio: Bool
+        muteAudio: Bool,
+        outputExtension: String
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first else {
             throw ClipEditError.noVideoTrack
         }
-        let duration = try await asset.load(.duration)
-        let fullRange = CMTimeRange(start: .zero, duration: duration)
 
-        let composition = AVMutableComposition()
-        guard let videoTrack = composition.addMutableTrack(
-            withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-            throw ClipEditError.cannotCreateExportSession
-        }
-        try videoTrack.insertTimeRange(fullRange, of: sourceVideo, at: .zero)
-
-        if !muteAudio,
-           let sourceAudio = try? await asset.loadTracks(withMediaType: .audio).first,
-           let audioTrack = composition.addMutableTrack(
-               withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try? audioTrack.insertTimeRange(fullRange, of: sourceAudio, at: .zero)
-        }
-
-        let naturalSize = try await sourceVideo.load(.naturalSize)
-        let preferredTransform = try await sourceVideo.load(.preferredTransform)
-        if quarters != 0 {
-            let (transform, _) = EditMath.rotation(
-                naturalSize: naturalSize, preferredTransform: preferredTransform, quarters: quarters)
-            videoTrack.preferredTransform = transform
+        let exportAsset: AVAsset
+        if quarters == 0, !muteAudio {
+            // Avoid wrapping in AVMutableComposition for pure trim-only passthrough;
+            // CoreMedia handles native AVURLAsset sample cursors more reliably.
+            exportAsset = asset
         } else {
-            videoTrack.preferredTransform = preferredTransform
+            let duration = try await asset.load(.duration)
+            let fullRange = CMTimeRange(start: .zero, duration: duration)
+
+            let composition = AVMutableComposition()
+            guard let videoTrack = composition.addMutableTrack(
+                withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                throw ClipEditError.cannotCreateExportSession
+            }
+            try videoTrack.insertTimeRange(fullRange, of: sourceVideo, at: .zero)
+
+            if !muteAudio,
+               let sourceAudio = try? await asset.loadTracks(withMediaType: .audio).first,
+               let audioTrack = composition.addMutableTrack(
+                   withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                try? audioTrack.insertTimeRange(fullRange, of: sourceAudio, at: .zero)
+            }
+
+            let naturalSize = try await sourceVideo.load(.naturalSize)
+            let preferredTransform = try await sourceVideo.load(.preferredTransform)
+            if quarters != 0 {
+                let (transform, _) = EditMath.rotation(
+                    naturalSize: naturalSize, preferredTransform: preferredTransform, quarters: quarters)
+                videoTrack.preferredTransform = transform
+            } else {
+                videoTrack.preferredTransform = preferredTransform
+            }
+            exportAsset = composition
         }
 
-        guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+        guard let exportSession = AVAssetExportSession(asset: exportAsset, presetName: AVAssetExportPresetPassthrough) else {
             throw ClipEditError.cannotCreateExportSession
         }
         if let timeRange {
             exportSession.timeRange = timeRange
         }
-        let ext = ["mp4", "m4v"].contains(sourceURL.pathExtension.lowercased()) ? "mp4" : "mov"
-        let fileType: AVFileType = ext == "mp4" ? .mp4 : .mov
+        let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
+        let fileType: AVFileType = ext == "mov" ? .mov : .mp4
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).\(ext)")
         try? FileManager.default.removeItem(at: outputURL)

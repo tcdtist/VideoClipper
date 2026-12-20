@@ -477,7 +477,13 @@ private struct ControlsView: View {
                 }
 
                 Menu {
-                    Button(clip.workingOutputURL != nil ? "Update Working Copy" : "Save Working Copy") {
+                    Button(
+                        clip.workingOutputURL != nil
+                            ? "Update Working Copy (.mp4)"
+                            : (clip.url.pathExtension.lowercased() != "mp4" || clip.proxyURL != nil
+                                ? "Convert to MP4 Copy"
+                                : "Save Working Copy (.mp4)")
+                    ) {
                         model.export(clip, chooseDestination: false, forceWorkingCopy: true)
                     }
                     .disabled(!model.canExport(clip))
@@ -523,7 +529,7 @@ private struct ControlsView: View {
                     }
                 } label: {
                     if model.settings.defaultExportMode == .overwriteOriginal {
-                        Text("Overwrite")
+                        Text(model.isInPlaceOverwriteSupported(clip) ? "Overwrite" : "Export .mp4")
                     } else {
                         Text(clip.workingOutputURL != nil ? "Update Copy" : "Export")
                     }
@@ -571,6 +577,7 @@ private struct ControlsView: View {
             if settings.exportScale != .original { reasons.append("Scale \(settings.exportScale.label)") }
             if clip.isCropped { reasons.append("Crop") }
             if clip.hasActiveTimeline { reasons.append("Timeline") }
+            if clip.proxyURL != nil { reasons.append("Proxy codec") }
             return reasons
         }()
         return HStack(spacing: 8) {
