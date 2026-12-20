@@ -226,10 +226,14 @@ struct MainView: View {
 private struct ControlsView: View {
     let model: AppModel
     @Bindable var clip: Clip
+    @State private var showSettings = false
+    @State private var customWidth = "9"
+    @State private var customHeight = "19"
+    @FocusState private var ratioFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button(action: { model.togglePlay() }) {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title3)
@@ -246,16 +250,63 @@ private struct ControlsView: View {
 
                 Spacer()
 
-                if model.activeTool == .crop {
-                    Picker("Aspect", selection: aspectBinding) {
-                        ForEach(CropAspect.allCases) { aspect in
-                            Text(aspect.label).tag(aspect)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                Button {
+                    model.toggleMute()
+                } label: {
+                    Label(clip.isMuted ? "Muted" : "Mute",
+                          systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                        .font(.caption)
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(clip.isMuted ? .orange : nil)
+                .help("Toggle mute & strip audio on export (⌥M)")
+
+                Button {
+                    model.saveCurrentFramePNG()
+                } label: {
+                    if let feedback = model.lastFrameFeedback, feedback == "Saved PNG" {
+                        Label("Saved", systemImage: "checkmark")
+                            .font(.caption)
+                    } else {
+                        Label("Save PNG", systemImage: "camera")
+                            .font(.caption)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(model.lastFrameFeedback == "Saved PNG" ? .green : nil)
+                .disabled(!clip.isLoaded)
+                .help("Save current frame as full-resolution PNG (⌘E); cropped (⇧⌘E)")
+
+                Button {
+                    model.copyCurrentFramePNG()
+                } label: {
+                    Image(systemName: model.lastFrameFeedback == "Copied PNG" ? "checkmark" : "doc.on.clipboard")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(model.lastFrameFeedback == "Copied PNG" ? .green : nil)
+                .disabled(!clip.isLoaded)
+                .help("Copy current frame PNG to clipboard (⌥⌘C)")
+
+                Button {
+                    showSettings.toggle()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("PNG naming, folder, and UI settings")
+                .popover(isPresented: $showSettings, arrowEdge: .top) {
+                    CaptureSettingsPopover(model: model, clip: clip)
+                }
+            }
+
+            if model.activeTool == .crop {
+                cropRatioBar
             }
 
             if model.activeTool == .timeline {
@@ -296,21 +347,23 @@ private struct ControlsView: View {
                 toolButton("Crop", systemImage: "crop", isActive: model.activeTool == .crop, hasEdit: clip.isCropped) {
                     model.toggleTool(.crop)
                 }
-                .help("Crop — drag the frame, resize from corners")
+                .help("Crop — drag the frame, resize from corners, pick or save custom ratios")
 
-                toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
-                           hasEdit: !clip.markers.isEmpty, dotColor: .cyan) {
-                    model.toggleTool(.marker)
-                }
-                .help("Frame markers — M at the playhead; ⌘E copies frames for an agent")
+                if model.settings.showAdvancedTools {
+                    toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
+                               hasEdit: !clip.markers.isEmpty, dotColor: .cyan) {
+                        model.toggleTool(.marker)
+                    }
+                    .help("Frame markers — M at the playhead; copy frames for an agent")
 
-                toolButton("Timeline", systemImage: "rectangle.stack",
-                           isActive: model.activeTool == .timeline,
-                           hasEdit: clip.hasActiveTimeline, dotColor: .cyan) {
-                    model.toggleTool(.timeline)
+                    toolButton("Timeline", systemImage: "rectangle.stack",
+                               isActive: model.activeTool == .timeline,
+                               hasEdit: clip.hasActiveTimeline, dotColor: .cyan) {
+                        model.toggleTool(.timeline)
+                    }
+                    .disabled(!clip.isLoaded)
+                    .help("Timeline — duplicate/reverse/trim/offset layers; drag rows to restack")
                 }
-                .disabled(!clip.isLoaded)
-                .help("Timeline — duplicate/reverse/trim/offset layers; drag rows to restack")
 
                 Spacer()
 
@@ -326,11 +379,25 @@ private struct ControlsView: View {
                         }
                     }
                     Divider()
-                    Button("Copy Frames for Agent") { model.exportMarkedFrames() }
-                        .disabled(clip.markers.isEmpty)
-                    if let folder = clip.frameExportState.exportedURL {
-                        Button("Show Frames in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    Button("Save Frame as PNG") { model.saveCurrentFramePNG() }
+                        .disabled(!clip.isLoaded)
+                    Button("Save Cropped Frame as PNG") { model.saveCurrentFramePNG(applyCrop: true) }
+                        .disabled(!clip.isLoaded)
+                    Button("Copy Frame PNG") { model.copyCurrentFramePNG() }
+                        .disabled(!clip.isLoaded)
+                    if let pngURL = clip.lastSavedPngURL {
+                        Button("Show Last PNG in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([pngURL])
+                        }
+                    }
+                    if model.settings.showAdvancedTools {
+                        Divider()
+                        Button("Copy Frames for Agent") { model.exportMarkedFrames() }
+                            .disabled(clip.markers.isEmpty)
+                        if let folder = clip.frameExportState.exportedURL {
+                            Button("Show Frames in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([folder])
+                            }
                         }
                     }
                 } label: {
@@ -354,11 +421,95 @@ private struct ControlsView: View {
         min(max(model.currentTime - clip.trimStart, 0), clip.trimmedDuration)
     }
 
-    private var aspectBinding: Binding<CropAspect> {
-        Binding(
-            get: { clip.cropAspect },
-            set: { model.setCropAspect($0) }
+    private var cropRatioBar: some View {
+        VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(CropAspect.builtInPresets) { aspect in
+                        ratioButton(aspect, removable: false)
+                    }
+                    ForEach(model.settings.savedCustomRatios) { aspect in
+                        ratioButton(aspect, removable: true)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+
+            HStack(spacing: 6) {
+                Text("Custom:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("W", text: $customWidth)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .frame(width: 56)
+                    .focused($ratioFieldFocused)
+                    .onSubmit { applyCustomRatioInput() }
+                Text(":")
+                    .foregroundStyle(.secondary)
+                TextField("H", text: $customHeight)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .frame(width: 56)
+                    .focused($ratioFieldFocused)
+                    .onSubmit { applyCustomRatioInput() }
+                Button("Apply & Save") {
+                    applyCustomRatioInput()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer()
+                Text(clip.cropAspect.label)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .onChange(of: ratioFieldFocused) {
+                model.isEditingNote = ratioFieldFocused
+            }
+            .onDisappear {
+                if ratioFieldFocused { model.isEditingNote = false }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func ratioButton(_ aspect: CropAspect, removable: Bool) -> some View {
+        let isSelected = clip.cropAspect == aspect
+        return HStack(spacing: 3) {
+            Button(aspect.label) {
+                model.setCropAspect(aspect)
+            }
+            .buttonStyle(.plain)
+            .font(.caption.weight(isSelected ? .semibold : .regular))
+            if removable {
+                Button {
+                    model.settings.removeCustomRatio(aspect)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove saved ratio \(aspect.label)")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            isSelected ? Color.accentColor : Color.primary.opacity(0.1),
+            in: RoundedRectangle(cornerRadius: 6)
         )
+        .foregroundStyle(isSelected ? Color.white : Color.primary)
+    }
+
+    private func applyCustomRatioInput() {
+        let w = Double(customWidth.trimmingCharacters(in: .whitespaces)) ?? 0
+        let h = Double(customHeight.trimmingCharacters(in: .whitespaces)) ?? 0
+        guard model.addAndApplyCustomRatio(width: w, height: h) else {
+            model.errorMessage = "Enter positive numbers for both width and height (e.g. 9 and 19, or 946 and 2048)."
+            return
+        }
+        ratioFieldFocused = false
     }
 
     private func trimQuickButton(
@@ -468,5 +619,77 @@ private struct ControlsView: View {
         let total = Int(clamped)
         let tenths = Int((clamped - Double(total)) * 10)
         return String(format: "%d:%02d.%d", total / 60, total % 60, tenths)
+    }
+}
+
+private struct CaptureSettingsPopover: View {
+    let model: AppModel
+    @Bindable var clip: Clip
+    @FocusState private var prefixFocused: Bool
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Frame PNG Settings")
+                .font(.headline)
+
+            Picker("File name", selection: $settings.frameNamingMode) {
+                ForEach(FrameNamingMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
+            if settings.frameNamingMode == .customPrefix {
+                TextField("Prefix", text: $settings.frameCustomPrefix)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($prefixFocused)
+                    .onChange(of: prefixFocused) {
+                        model.isEditingNote = prefixFocused
+                    }
+                    .onDisappear {
+                        if prefixFocused { model.isEditingNote = false }
+                    }
+            }
+
+            Text("Example: \(FramePngExporter.previewFilename(referenceURL: clip.url, time: model.currentTime, mode: settings.frameNamingMode, customPrefix: settings.frameCustomPrefix))")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Save folder")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(settings.frameSaveDirectoryURL?.lastPathComponent ?? "Beside original video")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Choose…") { model.chooseFrameSaveDirectory() }
+                        .controlSize(.small)
+                    if settings.frameSaveDirectoryURL != nil {
+                        Button("Reset") { settings.frameSaveDirectoryPath = nil }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            Toggle("Apply staged crop when saving PNG", isOn: $settings.frameApplyCrop)
+                .font(.callout)
+
+            Divider()
+
+            Toggle("Show Advanced Tools (Mark / Timeline)", isOn: $settings.showAdvancedTools)
+                .font(.callout)
+                .onChange(of: settings.showAdvancedTools) { _, enabled in
+                    if !enabled, model.activeTool == .marker || model.activeTool == .timeline {
+                        model.toggleTool(model.activeTool!)
+                    }
+                }
+        }
+        .padding(14)
+        .frame(width: 320)
     }
 }

@@ -152,8 +152,7 @@ nonisolated enum TimelineComposer {
         let videoComposition = AVMutableVideoComposition()
         videoComposition.instructions = instructions
         videoComposition.renderSize = renderSize
-        videoComposition.frameDuration = CMTime(
-            value: 1, timescale: CMTimeScale(max(1, frameRate.rounded())))
+        videoComposition.frameDuration = ClipEditExporter.frameDuration(for: frameRate)
         return (composition, videoComposition)
     }
 

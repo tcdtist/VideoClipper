@@ -14,12 +14,15 @@ import UniformTypeIdentifiers
 
 @Observable
 final class AppModel {
+    let settings = AppSettings()
     var clips: [Clip] = []
     var selectedClipID: Clip.ID?
     var activeTool: Tool?
     var isPlaying = false
     var currentTime: Double = 0
     var errorMessage: String?
+    /// Transient confirmation label after saving or copying a PNG frame.
+    var lastFrameFeedback: String?
     /// True while a marker note field has focus — bare-key menu shortcuts
     /// (I/O/M/space/arrows) disable themselves so typing isn't hijacked.
     var isEditingNote = false
@@ -68,10 +71,12 @@ final class AppModel {
     @ObservationIgnored private var previewGeneration = 0
     @ObservationIgnored private var timelineGeneration = 0
     @ObservationIgnored private var timelineRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var feedbackTask: Task<Void, Never>?
 
     enum Tool { case trim, crop, marker, timeline }
 
-    let minTrim: Double = 1
+    /// Minimum trim span (~1 frame at 30fps) so short cuts are never blocked.
+    let minTrim: Double = 0.03
 
     var selectedClip: Clip? { clips.first { $0.id == selectedClipID } }
 
@@ -164,6 +169,7 @@ final class AppModel {
 
     private func bindPlayer(to clip: Clip) {
         player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: clip.mediaURL)))
+        player.isMuted = clip.isMuted
         applyPreviewComposition()
         seek(to: clip.trimStart)
         player.play()
@@ -252,11 +258,17 @@ final class AppModel {
     }
 
     func stepFrame(by count: Int) {
-        guard let item = player.currentItem else { return }
-        player.pause()
-        isPlaying = false
-        item.step(byCount: count)
-        currentTime = item.currentTime().seconds
+        guard let clip = selectedClip, clip.isLoaded else { return }
+        let step = 1.0 / max(1, clip.frameRate)
+        let target = min(max(0, currentTime + Double(count) * step), clip.duration)
+        seek(to: target)
+    }
+
+    func toggleMute() {
+        guard let clip = selectedClip else { return }
+        recordUndo()
+        clip.isMuted.toggle()
+        player.isMuted = clip.isMuted
     }
 
     // MARK: - Undo history
@@ -294,6 +306,7 @@ final class AppModel {
 
     /// Selection hygiene + preview refresh after restoring a snapshot.
     private func settleAfterHistoryStep(_ clip: Clip) {
+        player.isMuted = clip.isMuted
         if let id = selectedLayerID, !clip.timelineLayers.contains(where: { $0.id == id }) {
             selectedLayerID = nil
         }
@@ -771,6 +784,27 @@ final class AppModel {
         clip.cropRect = Self.fittedCrop(aspect: aspect, in: clip)
     }
 
+    func addAndApplyCustomRatio(width: Double, height: Double) -> Bool {
+        guard let aspect = settings.addCustomRatio(width: width, height: height) else { return false }
+        setCropAspect(aspect)
+        return true
+    }
+
+    func chooseFrameSaveDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current = settings.frameSaveDirectoryURL {
+            panel.directoryURL = current
+        } else if let clip = selectedClip {
+            panel.directoryURL = clip.url.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settings.frameSaveDirectoryPath = url.path
+    }
+
     /// Largest centered crop of the preset's aspect, normalized in the rotated frame.
     private static func fittedCrop(aspect: CropAspect, in clip: Clip) -> CGRect {
         guard let ratio = aspect.ratio else { return EditMath.identityCrop }
@@ -823,10 +857,12 @@ final class AppModel {
         )
         let crop = clip.isCropped ? clip.cropRect : nil
         let quarters = clip.rotationQuarters
+        let muteAudio = clip.isMuted
         Task {
             do {
                 let temp = try await ClipEditExporter.export(
-                    sourceURL: clip.mediaURL, timeRange: range, rotationQuarters: quarters, cropRect: crop)
+                    sourceURL: clip.mediaURL, timeRange: range,
+                    rotationQuarters: quarters, cropRect: crop, muteAudio: muteAudio)
                 guard let destination = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
@@ -879,6 +915,71 @@ final class AppModel {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+    }
+
+    /// Saves the current frame as a full-resolution lossless PNG using user naming/folder settings.
+    func saveCurrentFramePNG(applyCrop: Bool? = nil) {
+        guard let clip = selectedClip, clip.isLoaded else { return }
+        let useCrop = applyCrop ?? settings.frameApplyCrop
+        let crop = (useCrop && clip.isCropped) ? clip.cropRect : nil
+        let quarters = clip.rotationQuarters
+        let time = currentTime
+        let options = FramePngExporter.NamingOptions(
+            mode: settings.frameNamingMode,
+            customPrefix: settings.frameCustomPrefix,
+            directory: settings.frameSaveDirectoryURL
+        )
+        Task {
+            do {
+                let saved = try await FramePngExporter.savePNG(
+                    sourceURL: clip.mediaURL,
+                    outputReferenceURL: clip.url,
+                    at: time,
+                    rotationQuarters: quarters,
+                    cropRect: crop,
+                    options: options
+                )
+                clip.lastSavedPngURL = saved
+                self.showFrameFeedback("Saved PNG")
+            } catch {
+                self.errorMessage = "Couldn't save PNG: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Copies the current frame as lossless PNG data to the clipboard.
+    func copyCurrentFramePNG(applyCrop: Bool? = nil) {
+        guard let clip = selectedClip, clip.isLoaded else { return }
+        let useCrop = applyCrop ?? settings.frameApplyCrop
+        let crop = (useCrop && clip.isCropped) ? clip.cropRect : nil
+        let quarters = clip.rotationQuarters
+        let time = currentTime
+        Task {
+            do {
+                let cg = try await FramePngExporter.captureCGImage(
+                    sourceURL: clip.mediaURL, at: time, rotationQuarters: quarters, cropRect: crop)
+                let data = try FramePngExporter.pngData(for: cg)
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setData(data, forType: .png)
+                if let image = NSImage(data: data) {
+                    pasteboard.writeObjects([image])
+                }
+                self.showFrameFeedback("Copied PNG")
+            } catch {
+                self.errorMessage = "Couldn't copy frame: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func showFrameFeedback(_ message: String) {
+        feedbackTask?.cancel()
+        lastFrameFeedback = message
+        feedbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self.lastFrameFeedback = nil
+        }
     }
 
     /// Exports the marked frames as a handoff folder and puts the absolute-path

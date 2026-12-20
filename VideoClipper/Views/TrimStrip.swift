@@ -59,7 +59,7 @@ struct TrimStrip: View {
                 // tool; once a trim is set but you've moved to another tool, keep it visible as a
                 // passive grey, non-interactive marker — the trim still applies, so it shouldn't
                 // silently disappear.
-                let isTrimmed = trimStart > 0.05 || trimEnd < duration - 0.05
+                let isTrimmed = trimStart > 0.005 || trimEnd < duration - 0.005
                 if isTrimming || isTrimmed {
                     let selectionColor: Color = isTrimming ? .yellow : .gray
                     let dimOpacity: Double = isTrimming ? 0.55 : 0.4

@@ -61,14 +61,24 @@ struct AppCommands: Commands {
             Button("Export As…") { model.exportSelected(chooseDestination: true) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(model.selectedClip == nil)
-            Button("Copy Frames for Agent") { model.exportMarkedFrames() }
+            Divider()
+            Button("Save Frame as PNG") { model.saveCurrentFramePNG() }
                 .keyboardShortcut("e")
-                .disabled(model.selectedClip?.markers.isEmpty ?? true)
+                .disabled(model.selectedClip?.isLoaded != true)
+            Button("Save Cropped Frame as PNG") { model.saveCurrentFramePNG(applyCrop: true) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(model.selectedClip?.isLoaded != true)
+            Button("Copy Frame PNG") { model.copyCurrentFramePNG() }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(model.selectedClip?.isLoaded != true)
         }
 
         CommandMenu("Clip") {
             Button("Rotate 90° Clockwise") { model.rotate() }
                 .keyboardShortcut("r")
+                .disabled(model.selectedClip == nil)
+            Button(model.selectedClip?.isMuted == true ? "Unmute Audio" : "Mute Audio") { model.toggleMute() }
+                .keyboardShortcut("m", modifiers: .option)
                 .disabled(model.selectedClip == nil)
             Divider()
             Button("Set Trim In") { model.setTrimIn() }
@@ -77,30 +87,32 @@ struct AppCommands: Commands {
             Button("Set Trim Out") { model.setTrimOut() }
                 .keyboardShortcut("o", modifiers: [])
                 .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
-            Divider()
-            Button("Mark Frame") { model.toggleMarker() }
-                .keyboardShortcut("m", modifiers: [])
-                .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
-            Button("Edit Marker Note") { model.editNoteAtPlayhead() }
-                .keyboardShortcut(.return, modifiers: [])
-                .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
-            Button(model.activeTool == .timeline ? "Delete Layer" : "Delete Selected Stroke") {
-                if model.activeTool == .timeline {
-                    model.deleteSelectedLayer()
-                } else {
-                    model.deleteSelectedStroke()
+            if model.settings.showAdvancedTools {
+                Divider()
+                Button("Mark Frame") { model.toggleMarker() }
+                    .keyboardShortcut("m", modifiers: [])
+                    .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
+                Button("Edit Marker Note") { model.editNoteAtPlayhead() }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
+                Button(model.activeTool == .timeline ? "Delete Layer" : "Delete Selected Stroke") {
+                    if model.activeTool == .timeline {
+                        model.deleteSelectedLayer()
+                    } else {
+                        model.deleteSelectedStroke()
+                    }
                 }
+                .keyboardShortcut(.delete, modifiers: [])
+                .disabled(model.isEditingNote || (model.activeTool == .timeline
+                    ? model.selectedLayerID == nil
+                    : model.selectedStrokeID == nil))
+                Button("Previous Marker") { model.jumpToMarker(offset: -1) }
+                    .keyboardShortcut(.leftArrow, modifiers: .option)
+                    .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
+                Button("Next Marker") { model.jumpToMarker(offset: 1) }
+                    .keyboardShortcut(.rightArrow, modifiers: .option)
+                    .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
             }
-            .keyboardShortcut(.delete, modifiers: [])
-            .disabled(model.isEditingNote || (model.activeTool == .timeline
-                ? model.selectedLayerID == nil
-                : model.selectedStrokeID == nil))
-            Button("Previous Marker") { model.jumpToMarker(offset: -1) }
-                .keyboardShortcut(.leftArrow, modifiers: .option)
-                .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
-            Button("Next Marker") { model.jumpToMarker(offset: 1) }
-                .keyboardShortcut(.rightArrow, modifiers: .option)
-                .disabled(model.selectedClip == nil || model.isEditingNote || model.activeTool == .timeline)
             Divider()
             Button("Previous Clip") { model.selectNeighbor(offset: -1) }
                 .keyboardShortcut(.leftArrow, modifiers: .command)

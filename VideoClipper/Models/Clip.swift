@@ -71,6 +71,7 @@ struct EditSnapshot {
     var trimStart: Double
     var trimEnd: Double
     var rotationSteps: Int
+    var isMuted: Bool
     var cropRect: CGRect
     var cropAspect: CropAspect
     var markers: [FrameMarker]
@@ -87,6 +88,7 @@ final class Clip: Identifiable {
     var mediaURL: URL { proxyURL ?? url }
 
     var duration: Double = 0
+    var frameRate: Double = 30
     /// Displayed aspect of the source (orientation-resolved), before any user rotation.
     var videoAspect: CGFloat = 16.0 / 9.0
     var posterImage: NSImage?
@@ -101,6 +103,7 @@ final class Clip: Identifiable {
     var trimStart: Double = 0
     var trimEnd: Double = 0
     var rotationSteps = 0
+    var isMuted = false
     /// Normalized (0…1, top-left origin) in the displayed, post-rotation video.
     var cropRect = EditMath.identityCrop
     var cropAspect: CropAspect = .original
@@ -114,6 +117,7 @@ final class Clip: Identifiable {
 
     var exportState: ExportState = .idle
     var frameExportState: ExportState = .idle
+    var lastSavedPngURL: URL?
 
     /// Per-clip edit history (AppModel.recordUndo/undo/redo drive these).
     var undoStack: [EditSnapshot] = []
@@ -122,6 +126,7 @@ final class Clip: Identifiable {
     func editSnapshot() -> EditSnapshot {
         EditSnapshot(
             trimStart: trimStart, trimEnd: trimEnd, rotationSteps: rotationSteps,
+            isMuted: isMuted,
             cropRect: cropRect, cropAspect: cropAspect,
             markers: markers, timelineLayers: timelineLayers)
     }
@@ -130,6 +135,7 @@ final class Clip: Identifiable {
         trimStart = snapshot.trimStart
         trimEnd = snapshot.trimEnd
         rotationSteps = snapshot.rotationSteps
+        isMuted = snapshot.isMuted
         cropRect = snapshot.cropRect
         cropAspect = snapshot.cropAspect
         markers = snapshot.markers
@@ -163,11 +169,11 @@ final class Clip: Identifiable {
     }
 
     var trimmedDuration: Double { max(0, trimEnd - trimStart) }
-    var isTrimmed: Bool { duration > 0 && (trimStart > 0.05 || trimEnd < duration - 0.05) }
+    var isTrimmed: Bool { duration > 0 && (trimStart > 0.005 || trimEnd < duration - 0.005) }
     var isCropped: Bool { !EditMath.isIdentityCrop(cropRect) }
     var isRotated: Bool { rotationQuarters != 0 }
     var hasActiveTimeline: Bool { !timelineLayers.isEmpty }
-    var hasEdits: Bool { isTrimmed || isCropped || isRotated || hasActiveTimeline }
+    var hasEdits: Bool { isTrimmed || isCropped || isRotated || isMuted || hasActiveTimeline }
 
     /// Loads duration, orientation-resolved aspect, and a filmstrip poster frame.
     /// Falls back to a cached local ffmpeg H.264/AAC proxy when AVFoundation cannot
@@ -214,6 +220,8 @@ final class Clip: Identifiable {
         }
         let size = (try? await track.load(.naturalSize)) ?? .zero
         let transform = (try? await track.load(.preferredTransform)) ?? .identity
+        let nominalFPS = (try? await track.load(.nominalFrameRate)) ?? 30
+        if nominalFPS > 0 { frameRate = Double(nominalFPS) }
         let resolved = size.applying(transform)
         let w = abs(resolved.width), h = abs(resolved.height)
         if w > 0, h > 0 { videoAspect = w / h }
