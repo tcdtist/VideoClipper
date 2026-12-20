@@ -149,8 +149,9 @@ struct CropOverlay: View {
                 // and to a usable minimum.
                 let maxW = corner.growsTrailing ? videoRect.maxX - anchor.x : anchor.x - videoRect.minX
                 let maxH = corner.growsDown ? videoRect.maxY - anchor.y : anchor.y - videoRect.minY
-                width = min(width, maxW, maxH * aspect)
-                width = max(width, min(minSide, maxW))
+                let maxAllowedW = max(0, min(maxW, maxH * aspect))
+                width = min(width, maxAllowedW)
+                width = max(width, min(minSide, maxAllowedW))
                 let height = width / aspect
 
                 let resized = CGRect(
