@@ -4,3 +4,25 @@ xcuserdata/
 build/
 DerivedData/
 .devnotes.md
+
+# Local media files (never commit personal videos/audio)
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.avi
+*.flv
+*.wmv
+*.m4v
+*.mpg
+*.mpeg
+*.ts
+*.m2ts
+*.mts
+*.ogv
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.flac
+*.ogg
