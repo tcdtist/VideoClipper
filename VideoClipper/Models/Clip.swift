@@ -81,6 +81,10 @@ struct EditSnapshot {
 final class Clip: Identifiable {
     let id = UUID()
     let url: URL
+    /// Playable H.264/AAC proxy URL when `url` isn't directly playable by AVFoundation.
+    var proxyURL: URL?
+    /// URL used for playback, thumbnails, preview compositions, and export reads.
+    var mediaURL: URL { proxyURL ?? url }
 
     var duration: Double = 0
     /// Displayed aspect of the source (orientation-resolved), before any user rotation.
@@ -88,7 +92,10 @@ final class Clip: Identifiable {
     var posterImage: NSImage?
     var stripThumbnails: [NSImage] = []
     var isLoaded = false
+    var isTranscoding = false
+    var statusMessage: String?
     var loadFailed = false
+    var loadErrorMessage: String?
 
     // Staged edits.
     var trimStart: Double = 0
@@ -136,11 +143,15 @@ final class Clip: Identifiable {
     }
 
     /// Kicks off the async metadata/poster load once. Kept as a handle so thumbnail
-    /// generation can await it — selecting a clip right after dropping it must not race
-    /// the load (a zero duration would skip thumbnails permanently).
+    /// generation and clip selection can await it — selecting a clip right after
+    /// dropping it must not race the load or bind an unplayable raw URL.
     func startLoading() {
         guard loadTask == nil else { return }
         loadTask = Task { await self.load() }
+    }
+
+    func waitForLoad() async {
+        await loadTask?.value
     }
 
     var rotationQuarters: Int { ((rotationSteps % 4) + 4) % 4 }
@@ -159,16 +170,46 @@ final class Clip: Identifiable {
     var hasEdits: Bool { isTrimmed || isCropped || isRotated || hasActiveTimeline }
 
     /// Loads duration, orientation-resolved aspect, and a filmstrip poster frame.
+    /// Falls back to a cached local ffmpeg H.264/AAC proxy when AVFoundation cannot
+    /// play the source directly (e.g. WebM, AV1 on pre-M3 Macs, VP9, MKV).
     func load() async {
-        let asset = AVURLAsset(url: url)
+        var activeURL = url
+        var asset = AVURLAsset(url: activeURL)
+        let directPlayable = (try? await asset.load(.isPlayable)) ?? false
+        let directTrack = try? await asset.loadTracks(withMediaType: .video).first
+
+        if !directPlayable || directTrack == nil {
+            let ext = url.pathExtension.isEmpty ? "video" : url.pathExtension.uppercased()
+            isTranscoding = true
+            statusMessage = "Converting \(ext) for playback…"
+            AppLog.editor.info("load: native playback unavailable for \(self.url.lastPathComponent, privacy: .public); trying ffmpeg proxy")
+            do {
+                let proxy = try await MediaProxy.ensurePlayableProxy(for: url)
+                proxyURL = proxy
+                activeURL = proxy
+                asset = AVURLAsset(url: activeURL)
+            } catch {
+                isTranscoding = false
+                statusMessage = nil
+                loadFailed = true
+                loadErrorMessage = error.localizedDescription
+                AppLog.editor.error("load: proxy failed for \(self.url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            isTranscoding = false
+            statusMessage = nil
+        }
+
         let durationTime = (try? await asset.load(.duration)) ?? .zero
         duration = max(0.1, durationTime.seconds)
         trimStart = 0
         trimEnd = duration
 
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first else {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              ((try? await asset.load(.isPlayable)) ?? false) else {
             loadFailed = true
-            AppLog.editor.error("load: no video track in \(self.url.lastPathComponent, privacy: .public)")
+            loadErrorMessage = "No playable video track found in \(url.lastPathComponent)."
+            AppLog.editor.error("load: no playable video track in \(self.url.lastPathComponent, privacy: .public)")
             return
         }
         let size = (try? await track.load(.naturalSize)) ?? .zero
@@ -177,18 +218,18 @@ final class Clip: Identifiable {
         let w = abs(resolved.width), h = abs(resolved.height)
         if w > 0, h > 0 { videoAspect = w / h }
 
-        if let data = await Self.thumbnailDatas(url: url, duration: duration, count: 1).first {
+        if let data = await Self.thumbnailDatas(url: activeURL, duration: duration, count: 1).first {
             posterImage = NSImage(data: data)
         }
         isLoaded = true
-        AppLog.editor.info("load done: \(self.url.lastPathComponent, privacy: .public) \(self.duration, format: .fixed(precision: 2))s")
+        AppLog.editor.info("load done: \(self.url.lastPathComponent, privacy: .public) \(self.duration, format: .fixed(precision: 2))s proxy=\(self.proxyURL != nil, privacy: .public)")
     }
 
     /// Generates the trim strip's thumbnails (lazily, first time the clip is selected).
     func loadStripThumbnails() async {
         await loadTask?.value
         guard stripThumbnails.isEmpty, duration > 0, !loadFailed else { return }
-        let datas = await Self.thumbnailDatas(url: url, duration: duration, count: 10)
+        let datas = await Self.thumbnailDatas(url: mediaURL, duration: duration, count: 10)
         stripThumbnails = datas.compactMap { NSImage(data: $0) }
     }
 

@@ -62,6 +62,8 @@ final class AppModel {
 
     @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
+    /// Guards async clip-selection binding (e.g. during ffmpeg proxy conversion).
+    @ObservationIgnored private var selectionGeneration = 0
     /// Guards async preview-composition application against clip switches mid-await.
     @ObservationIgnored private var previewGeneration = 0
     @ObservationIgnored private var timelineGeneration = 0
@@ -91,7 +93,9 @@ final class AppModel {
     func addClips(urls: [URL]) -> Bool {
         let accepted = urls.filter { url in
             guard !clips.contains(where: { $0.url == url }) else { return false }
-            let type = UTType(filenameExtension: url.pathExtension)
+            let ext = url.pathExtension.lowercased()
+            if MediaProxy.extraExtensions.contains(ext) { return true }
+            let type = UTType(filenameExtension: ext)
             return type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true
         }
         guard !accepted.isEmpty else {
@@ -117,7 +121,11 @@ final class AppModel {
     func openFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.movie, .video]
+        var types: [UTType] = [.movie, .video]
+        for ext in MediaProxy.extraExtensions {
+            if let type = UTType(filenameExtension: ext) { types.append(type) }
+        }
+        panel.allowedContentTypes = types
         guard panel.runModal() == .OK else { return }
         addClips(urls: panel.urls)
     }
@@ -128,10 +136,38 @@ final class AppModel {
         selectedClipID = clip.id
         activeTool = nil
         currentTime = clip.trimStart
-        player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: clip.url)))
+        selectionGeneration += 1
+        let generation = selectionGeneration
+
+        if clip.isLoaded {
+            bindPlayer(to: clip)
+            return
+        }
+        player.pause()
+        isPlaying = false
+        player.replaceCurrentItem(with: nil)
+        if clip.loadFailed {
+            errorMessage = clip.loadErrorMessage
+            return
+        }
+        Task {
+            await clip.waitForLoad()
+            guard generation == self.selectionGeneration, self.selectedClipID == clip.id else { return }
+            if clip.loadFailed {
+                self.errorMessage = clip.loadErrorMessage
+                return
+            }
+            guard clip.isLoaded else { return }
+            self.bindPlayer(to: clip)
+        }
+    }
+
+    private func bindPlayer(to clip: Clip) {
+        player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: clip.mediaURL)))
         applyPreviewComposition()
         seek(to: clip.trimStart)
         player.play()
+        isPlaying = true
         Task { await clip.loadStripThumbnails() }
     }
 
@@ -621,7 +657,7 @@ final class AppModel {
         case .idle, .failed: break
         }
         clip.reversedAsset = .rendering
-        let url = clip.url
+        let url = clip.mediaURL
         Task {
             do {
                 let output = try await ReverseRenderer.render(sourceURL: url)
@@ -644,7 +680,7 @@ final class AppModel {
         timelineGeneration += 1
         let generation = timelineGeneration
         let layers = clip.timelineLayers
-        let url = clip.url
+        let url = clip.mediaURL
         let reversedURL = clip.reversedAsset.readyURL
         let quarters = clip.rotationQuarters
         let crop = clip.isCropped ? clip.cropRect : nil
@@ -687,7 +723,7 @@ final class AppModel {
             refreshTimelinePreview()
         } else if previous == .timeline {
             pruneTrivialTimeline()
-            player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: clip.url)))
+            player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: clip.mediaURL)))
             seek(to: min(currentTime, clip.duration))
         }
         // Crop mode previews the full rotated frame (the overlay shows the crop);
@@ -754,7 +790,7 @@ final class AppModel {
         let generation = previewGeneration
         let crop: CGRect? = (activeTool == .crop || !clip.isCropped) ? nil : clip.cropRect
         let quarters = clip.rotationQuarters
-        let url = clip.url
+        let url = clip.mediaURL
         Task {
             let composition = await ClipEditExporter.makeVideoComposition(
                 url: url, rotationQuarters: quarters, cropRect: crop)
@@ -790,7 +826,7 @@ final class AppModel {
         Task {
             do {
                 let temp = try await ClipEditExporter.export(
-                    sourceURL: clip.url, timeRange: range, rotationQuarters: quarters, cropRect: crop)
+                    sourceURL: clip.mediaURL, timeRange: range, rotationQuarters: quarters, cropRect: crop)
                 guard let destination = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
@@ -820,7 +856,7 @@ final class AppModel {
         Task {
             do {
                 let temp = try await TimelineComposer.export(
-                    layers: layers, sourceURL: clip.url, reversedURL: reversedURL,
+                    layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
                     rotationQuarters: quarters, cropRect: crop, range: range)
                 guard let destination = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
@@ -860,7 +896,8 @@ final class AppModel {
         Task {
             do {
                 let result = try await FrameHandoffExporter.export(
-                    sourceURL: clip.url, markers: markers, rotationQuarters: quarters, cropRect: crop)
+                    sourceURL: clip.mediaURL, outputBesideURL: clip.url,
+                    markers: markers, rotationQuarters: quarters, cropRect: crop)
                 self.writeClipboard(result.clipboardText)
                 clip.frameExportState = .done(result.folder)
             } catch {

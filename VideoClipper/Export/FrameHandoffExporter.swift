@@ -39,11 +39,13 @@ nonisolated enum FrameHandoffExporter {
 
     static func export(
         sourceURL: URL,
+        outputBesideURL: URL? = nil,
         markers: [FrameMarker],
         rotationQuarters: Int,
         cropRect: CGRect? = nil,
         maxDimension: CGFloat = defaultMaxDimension
     ) async throws -> Result {
+        let destinationRef = outputBesideURL ?? sourceURL
         let sorted = markers.sorted { $0.time < $1.time }
         let asset = AVURLAsset(url: sourceURL)
         let duration = ((try? await asset.load(.duration)) ?? .zero).seconds
@@ -58,7 +60,7 @@ nonisolated enum FrameHandoffExporter {
             generator.appliesPreferredTrackTransform = true
         }
 
-        let folder = FrameHandoff.nextAvailableFolder(besides: sourceURL)
+        let folder = FrameHandoff.nextAvailableFolder(besides: destinationRef)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         for (offset, marker) in sorted.enumerated() {
@@ -76,7 +78,7 @@ nonisolated enum FrameHandoffExporter {
             try data.write(to: folder.appendingPathComponent(filename))
         }
 
-        let name = sourceURL.lastPathComponent
+        let name = destinationRef.lastPathComponent
         let relative = FrameHandoff.manifest(
             sourceName: name, duration: duration, markers: sorted, basePath: nil)
         try relative.write(

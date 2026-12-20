@@ -25,7 +25,7 @@ struct MainView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 canvas
-                if let clip = model.selectedClip {
+                if let clip = model.selectedClip, !clip.loadFailed {
                     ControlsView(model: model, clip: clip)
                 }
                 FilmstripView(model: model)
@@ -112,8 +112,17 @@ struct MainView: View {
                     }
                 } else if model.clips.isEmpty {
                     dropHint
+                } else if let clip = model.selectedClip, clip.loadFailed {
+                    loadErrorView(for: clip)
                 } else {
-                    ProgressView()
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        if let status = model.selectedClip?.statusMessage {
+                            Text(status)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -155,6 +164,24 @@ struct MainView: View {
                 .font(.callout)
                 .foregroundStyle(.tertiary)
         }
+    }
+
+    private func loadErrorView(for clip: Clip) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 38))
+                .foregroundStyle(.yellow)
+            Text("Couldn't open \(clip.url.lastPathComponent)")
+                .font(.headline)
+            if let detail = clip.loadErrorMessage {
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+        }
+        .padding()
     }
 
     /// Show the minimap now (if actually zoomed in); optionally schedule a hide —

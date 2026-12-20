@@ -35,6 +35,12 @@ struct FilmstripView: View {
                 Image(nsImage: poster)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+            } else if clip.loadFailed {
+                Rectangle().fill(Color.primary.opacity(0.1))
+                    .overlay {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                    }
             } else {
                 Rectangle().fill(Color.primary.opacity(0.1))
                     .overlay { SkeletonShimmer() }
