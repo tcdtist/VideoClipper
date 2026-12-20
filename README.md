@@ -7,12 +7,14 @@ MIT licensed fork of [tolkokolom/VideoClipper](https://github.com/tolkokolom/Vid
 ## Features
 
 - **Trim** — drag handles on the strip or press `I` / `O` (minimum span `0.03s`, detects edits down to `5ms`).
-- **Crop & Custom Ratios** — drag/resize locked to aspect presets (`Original`, `1:1`, `9:16`, `9:18`, `9:19`, `9:19.5`, `9:20`, `16:9`, `4:5`, `946:2048`), or enter and save custom `W:H` presets (`UserDefaults`). Rotating `+90°` swaps `W ↔ H`.
+- **Crop & Custom Ratios** — drag/resize locked to aspect presets (`Original`, `9:16`, `9:19`, `1:1`, plus `More ▾` with `9:18`, `9:19.5`, `9:20`, `16:9`, `4:5`, and saved custom ratios like `946:2048`), or enter and save custom `W:H` presets (`UserDefaults`). Rotating `+90°` swaps `W ↔ H`. Press `Return` / `Apply Crop` to snap the preview, `Esc` to cancel.
+- **Scale & Export Quality** — separate `Scale` tool (`S`) to target exact output dimensions (`Original`, `1080p`, `2K (1440)` — snapped to exact locked preset ratios such as `1080×2280` for `9:19`). Choose compression profile (`H.264 Balanced`, `H.264 Compact`, `HEVC Small`, `H.264 Max`) using local `ffmpeg` CRF when installed to avoid bloated file sizes.
+- **Working-Copy Export** — first `Export` (`⌘S`) asks once for folder & naming pattern and remembers your choice. Subsequent `⌘S` clicks atomically update that working copy without ever overwriting the original file.
 - **Full-Resolution PNG Frame Capture** — one-click `Save PNG` (`⌘E`), cropped PNG (`⇧⌘E`), and clipboard copy (`⌥⌘C`). Configure naming mode (`Video name + time`, `Date + time`, `Video name + date`, `Prefix + number`), save folder (`Beside original` or custom), and crop toggle inside the `⚙` popover.
-- **Mute / Strip Audio** — toggle mute per clip (`⌥M`). Preview mutes immediately and export removes the audio track completely (lossless passthrough `.mov` when mute/rotate is the only edit).
-- **Rotate** — `90°` clockwise (`⌘R`). Lossless passthrough fast-path when rotating without trim/crop.
+- **Mute / Strip Audio** — toggle mute per clip (`M` or `⌥M`). Preview mutes immediately and export removes the audio track completely (lossless passthrough `.mov` when mute/rotate is the only edit).
+- **Rotate** — `90°` clockwise (`R` or `⌘R`). Lossless passthrough fast-path when rotating without trim/crop.
 - **Precision Frame Stepping** — `←` / `→` seek deterministically by `1 / frameRate`. Preserves fractional NTSC rates (`23.976`, `29.97`, `59.94`).
-- **Automatic Proxy Fallback (Optional Local `ffmpeg`)** — formats/codecs `AVFoundation` cannot play natively (e.g., `.webm`, AV1 on pre-M3 Macs, VP9, `.mkv`) transparently convert to a cached H.264/AAC proxy using a local `ffmpeg` binary if installed (never bundled in `.app`).
+- **Automatic Proxy Fallback (Optional Local `ffmpeg`)** — formats/codecs `AVFoundation` cannot play natively (e.g., `.webm`, AV1, VP9, `.mkv`) transparently convert to a cached H.264/AAC proxy using a local `ffmpeg` binary if installed (never bundled in `.app`).
 - **Minimal UI** — `Mark` and `Timeline` tools are hidden by default and can be toggled on via `⚙ → Show Advanced Tools`.
 
 ## Keyboard Shortcuts
@@ -21,13 +23,16 @@ MIT licensed fork of [tolkokolom/VideoClipper](https://github.com/tolkokolom/Vid
 | --- | --- |
 | `Space` | Play / pause |
 | `←` / `→` | Step one frame |
+| `T` | Toggle Trim tool |
 | `I` / `O` | Set trim in / out |
-| `⌘R` | Rotate 90° clockwise |
-| `⌥M` | Toggle mute (strip audio on export) |
+| `C` | Toggle Crop tool (`Return` apply, `Esc` cancel) |
+| `S` | Toggle Scale tool (`Return` / `Esc` close) |
+| `R` / `⌘R` | Rotate 90° clockwise |
+| `M` / `⌥M` | Toggle mute (strip audio on export) |
 | `⌘E` | Save current frame as PNG |
 | `⇧⌘E` | Save cropped frame as PNG |
 | `⌥⌘C` | Copy current frame PNG to clipboard |
-| `⌘S` / `⇧⌘S` | Export / Export As… |
+| `⌘S` / `⇧⌘S` | Export / Update working copy · Export As… |
 | `⌘Z` / `⇧⌘Z` | Undo / Redo |
 | `⌘←` / `⌘→` | Previous / next clip |
 | `⌘⌫` | Remove clip from bin |

@@ -78,7 +78,7 @@ final class AppModel {
     @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
     @ObservationIgnored private var pendingExportClipID: Clip.ID?
 
-    enum Tool { case trim, crop, marker, timeline }
+    enum Tool { case trim, crop, scale, marker, timeline }
 
     /// Minimum trim span (~1 frame at 30fps) so short cuts are never blocked.
     let minTrim: Double = 0.03
@@ -969,13 +969,14 @@ final class AppModel {
         let quarters = clip.rotationQuarters
         let muteAudio = clip.isMuted
         let outputShortEdge = settings.exportScale.shortEdge
+        let quality = settings.exportQuality
         Task {
             do {
                 let temp = try await ClipEditExporter.export(
                     sourceURL: clip.mediaURL, timeRange: range,
                     rotationQuarters: quarters, cropRect: crop,
                     muteAudio: muteAudio, outputShortEdge: outputShortEdge,
-                    lockedAspect: lockedAspect)
+                    lockedAspect: lockedAspect, quality: quality)
                 guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)

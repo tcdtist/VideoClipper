@@ -71,6 +71,27 @@ enum ExportScale: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Output compression profile for re-encoded MP4 exports.
+/// Balanced/Compact profiles use local ffmpeg CRF encoding when available to avoid
+/// AVAssetExportPresetHighestQuality file-size bloat, falling back cleanly to native presets.
+enum ExportQuality: String, CaseIterable, Identifiable, Codable {
+    case h264Balanced
+    case h264Compact
+    case hevcCompact
+    case h264Highest
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .h264Balanced: "MP4 · H.264 Balanced"
+        case .h264Compact: "MP4 · H.264 Compact"
+        case .hevcCompact: "MP4 · HEVC Small"
+        case .h264Highest: "MP4 · H.264 Max"
+        }
+    }
+}
+
 @Observable
 final class AppSettings {
     private enum Keys {
@@ -81,6 +102,7 @@ final class AppSettings {
         static let savedCustomRatios = "vc.savedCustomRatios"
         static let showAdvancedTools = "vc.showAdvancedTools"
         static let exportScale = "vc.exportScale"
+        static let exportQuality = "vc.exportQuality"
         static let videoNamingMode = "vc.videoNamingMode"
         static let videoCustomPrefix = "vc.videoCustomPrefix"
         static let videoSaveDirPath = "vc.videoSaveDirectoryPath"
@@ -127,6 +149,10 @@ final class AppSettings {
 
     var exportScale: ExportScale {
         didSet { defaults.set(exportScale.rawValue, forKey: Keys.exportScale) }
+    }
+
+    var exportQuality: ExportQuality {
+        didSet { defaults.set(exportQuality.rawValue, forKey: Keys.exportQuality) }
     }
 
     var videoNamingMode: VideoNamingMode {
@@ -180,6 +206,12 @@ final class AppSettings {
             self.exportScale = scale
         } else {
             self.exportScale = .original
+        }
+        if let raw = defaults.string(forKey: Keys.exportQuality),
+           let quality = ExportQuality(rawValue: raw) {
+            self.exportQuality = quality
+        } else {
+            self.exportQuality = .h264Balanced
         }
         if let raw = defaults.string(forKey: Keys.videoNamingMode),
            let mode = VideoNamingMode(rawValue: raw) {

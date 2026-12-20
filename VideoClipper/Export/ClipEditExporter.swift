@@ -37,7 +37,8 @@ nonisolated enum ClipEditExporter {
         cropRect: CGRect? = nil,
         muteAudio: Bool = false,
         outputShortEdge: CGFloat? = nil,
-        lockedAspect: CGFloat? = nil
+        lockedAspect: CGFloat? = nil,
+        quality: ExportQuality = .h264Highest
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard try await asset.loadTracks(withMediaType: .video).first != nil else {
@@ -90,7 +91,15 @@ nonisolated enum ClipEditExporter {
             exportRange = timeRange
         }
 
-        guard let exportSession = AVAssetExportSession(asset: exportAsset, presetName: AVAssetExportPresetHighestQuality) else {
+        let nativePreset: String = switch quality {
+        case .h264Compact:
+            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetMediumQuality : AVAssetExportPresetHighestQuality
+        case .hevcCompact:
+            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+        case .h264Balanced, .h264Highest:
+            AVAssetExportPresetHighestQuality
+        }
+        guard let exportSession = AVAssetExportSession(asset: exportAsset, presetName: nativePreset) else {
             throw ClipEditError.cannotCreateExportSession
         }
         exportSession.timeRange = exportRange
@@ -110,6 +119,12 @@ nonisolated enum ClipEditExporter {
         try? FileManager.default.removeItem(at: outputURL)
 
         try await exportSession.export(to: outputURL, as: .mp4)
+
+        if let compressed = try await MediaProxy.compressMP4(
+            inputURL: outputURL, quality: quality, muteAudio: muteAudio) {
+            try? FileManager.default.removeItem(at: outputURL)
+            return compressed
+        }
         return outputURL
     }
 

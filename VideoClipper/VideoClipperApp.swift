@@ -77,15 +77,40 @@ struct AppCommands: Commands {
             Button("Rotate 90° Clockwise") { model.rotate() }
                 .keyboardShortcut("r")
                 .disabled(model.selectedClip == nil)
+            Button("Rotate 90° (Quick Key)") { model.rotate() }
+                .keyboardShortcut("r", modifiers: [])
+                .disabled(model.selectedClip == nil || model.isEditingNote)
+            Button("Trim Tool") { model.toggleTool(.trim) }
+                .keyboardShortcut("t", modifiers: [])
+                .disabled(model.selectedClip == nil || model.isEditingNote)
+            Button("Crop Tool") { model.toggleTool(.crop) }
+                .keyboardShortcut("c", modifiers: [])
+                .disabled(model.selectedClip == nil || model.isEditingNote)
+            Button("Scale Tool") { model.toggleTool(.scale) }
+                .keyboardShortcut("s", modifiers: [])
+                .disabled(model.selectedClip == nil || model.isEditingNote)
             Button(model.selectedClip?.isMuted == true ? "Unmute Audio" : "Mute Audio") { model.toggleMute() }
                 .keyboardShortcut("m", modifiers: .option)
                 .disabled(model.selectedClip == nil)
+            if !model.settings.showAdvancedTools {
+                Button(model.selectedClip?.isMuted == true ? "Unmute Audio (Quick Key)" : "Mute Audio (Quick Key)") { model.toggleMute() }
+                    .keyboardShortcut("m", modifiers: [])
+                    .disabled(model.selectedClip == nil || model.isEditingNote)
+            }
             if model.activeTool == .crop {
                 Divider()
                 Button("Apply Crop") { model.applyCropAndExit() }
                     .keyboardShortcut(.return, modifiers: [])
                     .disabled(model.isEditingNote)
                 Button("Cancel Crop") { model.cancelCropAndExit() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .disabled(model.isEditingNote)
+            } else if model.activeTool == .scale {
+                Divider()
+                Button("Done Scaling") { model.toggleTool(.scale) }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(model.isEditingNote)
+                Button("Close Scale") { model.toggleTool(.scale) }
                     .keyboardShortcut(.escape, modifiers: [])
                     .disabled(model.isEditingNote)
             }

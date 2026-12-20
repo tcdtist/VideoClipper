@@ -325,6 +325,10 @@ private struct ControlsView: View {
                 cropRatioBar
             }
 
+            if model.activeTool == .scale {
+                scaleBar
+            }
+
             if model.activeTool == .timeline {
                 TimelineTrackView(model: model, clip: clip)
             } else {
@@ -353,17 +357,24 @@ private struct ControlsView: View {
                 toolButton("Rotate", systemImage: "rotate.right", isActive: false, hasEdit: clip.isRotated) {
                     model.rotate()
                 }
-                .help("Rotate 90° clockwise (⌘R)")
+                .help("Rotate 90° clockwise (R or ⌘R)")
 
                 toolButton("Trim", systemImage: "scissors", isActive: model.activeTool == .trim, hasEdit: clip.isTrimmed) {
                     model.toggleTool(.trim)
                 }
-                .help("Trim — drag handles, or I/O at the playhead")
+                .help("Trim — drag handles, or I/O at the playhead (T)")
 
                 toolButton("Crop", systemImage: "crop", isActive: model.activeTool == .crop, hasEdit: clip.isCropped) {
                     model.toggleTool(.crop)
                 }
-                .help("Crop — drag the frame, resize from corners, pick or save custom ratios")
+                .help("Crop — drag the frame, resize corners, lock or save ratios (C)")
+
+                toolButton("Scale", systemImage: "arrow.up.left.and.arrow.down.right",
+                           isActive: model.activeTool == .scale,
+                           hasEdit: model.settings.exportScale != .original) {
+                    model.toggleTool(.scale)
+                }
+                .help("Output resolution scale — Original / 1080p / 2K (S)")
 
                 if model.settings.showAdvancedTools {
                     toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
@@ -441,8 +452,66 @@ private struct ControlsView: View {
         min(max(model.currentTime - clip.trimStart, 0), clip.trimmedDuration)
     }
 
-    private var cropRatioBar: some View {
+    private var scaleBar: some View {
         @Bindable var settings = model.settings
+        let outSize = model.outputDimensions(for: clip)
+        return HStack(spacing: 8) {
+            Text("Output Scale:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(ExportScale.allCases) { scale in
+                let isSelected = settings.exportScale == scale
+                Button(scale.label) {
+                    settings.exportScale = scale
+                }
+                .buttonStyle(.plain)
+                .font(.caption.weight(isSelected ? .semibold : .regular))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+            }
+
+            if outSize.width > 0 && outSize.height > 0 {
+                Text("→ \(Int(outSize.width))×\(Int(outSize.height))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Picker("Quality", selection: $settings.exportQuality) {
+                ForEach(ExportQuality.allCases) { quality in
+                    Text(quality.label).tag(quality)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .help("Compression profile for MP4 export")
+
+            Button("Reset") {
+                settings.exportScale = .original
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(settings.exportScale == .original)
+
+            Button("Done") {
+                model.toggleTool(.scale)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .help("Close Scale bar (Return / Esc)")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var cropRatioBar: some View {
         let outSize = model.outputDimensions(for: clip)
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
@@ -473,16 +542,6 @@ private struct ControlsView: View {
                         .foregroundStyle(.secondary)
                         .help("Output video dimensions after crop & scale")
                 }
-
-                Picker("Scale", selection: $settings.exportScale) {
-                    ForEach(ExportScale.allCases) { scale in
-                        Text(scale.label).tag(scale)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .help("Target output resolution scale (bicubic, keeps aspect)")
             }
 
             HStack(spacing: 6) {
@@ -753,6 +812,12 @@ private struct CaptureSettingsPopover: View {
             Text("Video Export Copy")
                 .font(.headline)
 
+            Picker("Quality", selection: $settings.exportQuality) {
+                ForEach(ExportQuality.allCases) { quality in
+                    Text(quality.label).tag(quality)
+                }
+            }
+
             Picker("File name", selection: $settings.videoNamingMode) {
                 ForEach(VideoNamingMode.allCases) { mode in
                     Text(mode.label).tag(mode)
@@ -829,6 +894,12 @@ private struct FirstExportSheet: View {
             Text("The original video is never overwritten. Future edits saved with ⌘S update this copy automatically.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+
+            Picker("Quality", selection: $settings.exportQuality) {
+                ForEach(ExportQuality.allCases) { quality in
+                    Text(quality.label).tag(quality)
+                }
+            }
 
             Picker("File name", selection: $settings.videoNamingMode) {
                 ForEach(VideoNamingMode.allCases) { mode in

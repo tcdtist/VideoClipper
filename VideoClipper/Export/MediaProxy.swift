@@ -143,4 +143,81 @@ nonisolated enum MediaProxy {
         try fm.moveItem(at: temp, to: output)
         return output
     }
+
+    /// Re-encodes an exported MP4 with controlled CRF bitrate via local ffmpeg so output
+    /// sizes stay reasonable instead of ballooning under AVAssetExportPresetHighestQuality.
+    /// Returns nil when ffmpeg is unavailable or the profile requests native max quality.
+    static func compressMP4(inputURL: URL, quality: ExportQuality, muteAudio: Bool) async throws -> URL? {
+        guard quality != .h264Highest, let ffmpeg = findFFmpeg() else { return nil }
+
+        let fm = FileManager.default
+        let token = UUID().uuidString
+        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperEncode-\(token).mp4")
+        let errLog = fm.temporaryDirectory.appendingPathComponent("VideoClipperEncode-\(token).log")
+        try? fm.removeItem(at: temp)
+        try? fm.removeItem(at: errLog)
+        fm.createFile(atPath: errLog.path, contents: nil)
+        defer { try? fm.removeItem(at: errLog) }
+
+        var args: [String] = [
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", inputURL.path,
+            "-map", "0:v:0",
+        ]
+        if !muteAudio {
+            args.append(contentsOf: ["-map", "0:a:0?"])
+        }
+        switch quality {
+        case .h264Balanced:
+            args.append(contentsOf: ["-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p"])
+        case .h264Compact:
+            args.append(contentsOf: ["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
+        case .hevcCompact:
+            args.append(contentsOf: ["-c:v", "libx265", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-x265-params", "log-level=error"])
+        case .h264Highest:
+            return nil
+        }
+        if muteAudio {
+            args.append("-an")
+        } else {
+            args.append(contentsOf: ["-c:a", "aac", "-b:a", "128k"])
+        }
+        args.append(contentsOf: ["-movflags", "+faststart", temp.path])
+
+        let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+            let process = Process()
+            process.executableURL = ffmpeg
+            process.arguments = args
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            if let errHandle = try? FileHandle(forWritingTo: errLog) {
+                process.standardError = errHandle
+                process.terminationHandler = { proc in
+                    try? errHandle.close()
+                    continuation.resume(returning: proc.terminationStatus)
+                }
+            } else {
+                process.standardError = FileHandle.nullDevice
+                process.terminationHandler = { proc in
+                    continuation.resume(returning: proc.terminationStatus)
+                }
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(throwing: MediaProxyError.transcodeFailed(error.localizedDescription))
+            }
+        }
+
+        guard exitStatus == 0,
+              let attrs = try? fm.attributesOfItem(atPath: temp.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else {
+            let errText = ((try? String(contentsOf: errLog, encoding: .utf8)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            try? fm.removeItem(at: temp)
+            let summary = errText.split(separator: "\n").suffix(3).joined(separator: " ")
+            throw MediaProxyError.transcodeFailed(summary)
+        }
+        return temp
+    }
 }
