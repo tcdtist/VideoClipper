@@ -288,6 +288,9 @@ private struct ControlsView: View {
     let model: AppModel
     @Bindable var clip: Clip
     @State private var showSettings = false
+    @State private var showDropIntroEditor = false
+    @State private var customDropDraft = "1.1"
+    @FocusState private var dropIntroFieldFocused: Bool
     @State private var customWidth = "9"
     @State private var customHeight = "19"
     @FocusState private var ratioFieldFocused: Bool
@@ -560,11 +563,96 @@ private struct ControlsView: View {
     }
 
     private var trimQuickBar: some View {
+        @Bindable var settings = model.settings
         let lossless = model.isLosslessExport(clip)
+        let customSecs = min(max(0.1, settings.customDropIntroSeconds), 60.0)
+        let reencodeReasons: [String] = {
+            var reasons: [String] = []
+            if settings.exportScale != .original { reasons.append("Scale \(settings.exportScale.label)") }
+            if clip.isCropped { reasons.append("Crop") }
+            if clip.hasActiveTimeline { reasons.append("Timeline") }
+            return reasons
+        }()
         return HStack(spacing: 8) {
             Text("Drop Intro:")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Button("-\(Self.formatSeconds(customSecs))s") {
+                model.dropIntro(seconds: customSecs)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(clip.trimEnd - clip.trimStart <= model.minTrim + customSecs)
+            .help("Cut your saved \(Self.formatSeconds(customSecs))s intro off the start")
+
+            Button {
+                customDropDraft = Self.formatSeconds(customSecs)
+                showDropIntroEditor.toggle()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Set custom Drop Intro duration (e.g. 1.1 or 1.2s)")
+            .popover(isPresented: $showDropIntroEditor, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Custom Drop Intro (seconds)")
+                        .font(.headline)
+                    HStack(spacing: 6) {
+                        TextField("1.1", text: $customDropDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 80)
+                            .focused($dropIntroFieldFocused)
+                            .onChange(of: dropIntroFieldFocused) {
+                                model.isEditingNote = dropIntroFieldFocused
+                            }
+                            .onDisappear {
+                                if dropIntroFieldFocused { model.isEditingNote = false }
+                            }
+                            .onSubmit { applyCustomDropDraft() }
+                        Text("sec")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Stepper(
+                            "",
+                            value: Binding(
+                                get: { settings.customDropIntroSeconds },
+                                set: {
+                                    let rounded = (($0 * 10).rounded() / 10)
+                                    settings.customDropIntroSeconds = min(max(0.1, rounded), 60.0)
+                                    customDropDraft = Self.formatSeconds(settings.customDropIntroSeconds)
+                                }
+                            ),
+                            in: 0.1...60.0,
+                            step: 0.1
+                        )
+                        .labelsHidden()
+                    }
+                    HStack {
+                        ForEach([1.0, 1.1, 1.2, 1.5, 2.0], id: \.self) { preset in
+                            Button("\(Self.formatSeconds(preset))s") {
+                                settings.customDropIntroSeconds = preset
+                                customDropDraft = Self.formatSeconds(preset)
+                                showDropIntroEditor = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Save") { applyCustomDropDraft() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(12)
+                .frame(width: 260)
+            }
 
             ForEach([1.0, 3.0, 5.0], id: \.self) { secs in
                 Button("-\(Int(secs))s") {
@@ -596,13 +684,39 @@ private struct ControlsView: View {
                     .foregroundStyle(.green)
                     .help("Exports in <1s via stream copy without spinning the CPU fan (crop/scale are Original)")
             } else {
-                Label("Re-encodes (crop/scale active)", systemImage: "flame")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .help("Reset Crop and set Scale to Original to trim instantly without re-encoding")
+                HStack(spacing: 6) {
+                    Label("Re-encodes: \(reencodeReasons.joined(separator: " + "))", systemImage: "flame")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                    if settings.exportScale != .original {
+                        Button("Use Lossless") {
+                            settings.exportScale = .original
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Reset global Scale back to Original so trims export instantly with zero re-encode")
+                    }
+                }
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func applyCustomDropDraft() {
+        let normalized = customDropDraft.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+        if let value = Double(normalized), value.isFinite, value > 0 {
+            model.settings.customDropIntroSeconds = min(max(0.1, value), 60.0)
+        }
+        showDropIntroEditor = false
+    }
+
+    private static func formatSeconds(_ value: Double) -> String {
+        if abs(value.rounded() - value) < 1e-4 {
+            return String(Int(value.rounded()))
+        }
+        return String(format: "%.2f", value)
+            .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
     }
 
     private var scaleBar: some View {
@@ -1048,6 +1162,22 @@ private struct CaptureSettingsPopover: View {
 
             Toggle("Auto-play video on open", isOn: $settings.autoPlayOnOpen)
                 .font(.callout)
+
+            HStack {
+                Text("Custom Drop Intro")
+                    .font(.callout)
+                Spacer()
+                Stepper(
+                    "\(String(format: "%.1f", settings.customDropIntroSeconds))s",
+                    value: Binding(
+                        get: { settings.customDropIntroSeconds },
+                        set: { settings.customDropIntroSeconds = min(max(0.1, ($0 * 10).rounded() / 10), 60.0) }
+                    ),
+                    in: 0.1...60.0,
+                    step: 0.1
+                )
+                .font(.callout.monospacedDigit())
+            }
 
             Toggle("Show Advanced Tools (Mark)", isOn: $settings.showAdvancedTools)
                 .font(.callout)

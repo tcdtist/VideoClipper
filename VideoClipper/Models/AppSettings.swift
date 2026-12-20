@@ -120,6 +120,7 @@ final class AppSettings {
         static let defaultCropAspect = "vc.defaultCropAspect"
         static let showAdvancedTools = "vc.showAdvancedTools"
         static let autoPlayOnOpen = "vc.autoPlayOnOpen"
+        static let customDropIntroSeconds = "vc.customDropIntroSeconds"
         static let exportScale = "vc.exportScale"
         static let exportQuality = "vc.exportQuality"
         static let defaultExportMode = "vc.defaultExportMode"
@@ -181,6 +182,14 @@ final class AppSettings {
         didSet { defaults.set(autoPlayOnOpen, forKey: Keys.autoPlayOnOpen) }
     }
 
+    /// Saved custom duration (seconds) for the quick Drop Intro button in Trim mode.
+    var customDropIntroSeconds: Double {
+        didSet {
+            let clamped = min(max(0.1, customDropIntroSeconds), 60.0)
+            defaults.set(clamped, forKey: Keys.customDropIntroSeconds)
+        }
+    }
+
     var defaultExportMode: DefaultExportMode {
         didSet { defaults.set(defaultExportMode.rawValue, forKey: Keys.defaultExportMode) }
     }
@@ -240,6 +249,8 @@ final class AppSettings {
         self.frameApplyCrop = defaults.bool(forKey: Keys.applyCrop)
         self.showAdvancedTools = defaults.bool(forKey: Keys.showAdvancedTools)
         self.autoPlayOnOpen = defaults.bool(forKey: Keys.autoPlayOnOpen)
+        let savedDrop = defaults.double(forKey: Keys.customDropIntroSeconds)
+        self.customDropIntroSeconds = (savedDrop >= 0.1 && savedDrop <= 60.0) ? savedDrop : 1.1
         if let raw = defaults.string(forKey: Keys.defaultExportMode),
            let mode = DefaultExportMode(rawValue: raw) {
             self.defaultExportMode = mode
