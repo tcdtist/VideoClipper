@@ -2,8 +2,8 @@
 //  ExportDestination.swift
 //  VideoClipper
 //
-//  Export naming & safe atomic placement. Never overwrites the original source
-//  file; supports updating an existing working copy cleanly on repeated Cmd+S.
+//  Export naming & safe atomic placement. Protects the original source file by
+//  default; supports updating a working copy or explicit user-confirmed overwrite.
 //
 
 import Foundation

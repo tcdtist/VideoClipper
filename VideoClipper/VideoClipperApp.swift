@@ -61,6 +61,8 @@ struct AppCommands: Commands {
             Button("Export As…") { model.exportSelected(chooseDestination: true) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(model.selectedClip == nil)
+            Button("Overwrite Original…") { model.requestOverwriteOriginal() }
+                .disabled(model.selectedClip.map { !model.canOverwriteOriginal($0) } ?? true)
             Divider()
             Button("Save Frame as PNG") { model.saveCurrentFramePNG() }
                 .keyboardShortcut("e")
@@ -92,6 +94,9 @@ struct AppCommands: Commands {
             Button("Timeline Tool") { model.toggleTool(.timeline) }
                 .keyboardShortcut("l", modifiers: [])
                 .disabled(model.selectedClip?.isLoaded != true || model.isEditingNote)
+            Button("Split Segment at Playhead") { model.splitSelectedLayerAtPlayhead() }
+                .keyboardShortcut("b", modifiers: [])
+                .disabled(model.selectedClip?.isLoaded != true || model.activeTool != .timeline || model.isEditingNote || model.isFramingSegment)
             Button("Mark Tool") { model.toggleTool(.marker) }
                 .keyboardShortcut("k", modifiers: [])
                 .disabled(model.selectedClip?.isLoaded != true || !model.settings.showAdvancedTools || model.isEditingNote)

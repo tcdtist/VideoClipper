@@ -94,9 +94,15 @@ struct TimelineTrackView: View {
                     Button { model.splitSelectedLayerAtPlayhead() } label: {
                         Label("Split", systemImage: "scissors")
                     }
+                    .padding(.trailing, 4)
+                    .overlay(alignment: .topTrailing) {
+                        ShortcutSuperscript(key: "B")
+                            .offset(x: 4, y: -5)
+                            .allowsHitTesting(false)
+                    }
                     .disabled(model.currentTime <= layer.start + model.minLayerLength
                               || model.currentTime >= layer.end - model.minLayerLength)
-                    .help("Split this clip at the playhead into two independent segments")
+                    .help("Split segment at playhead into two independent segments (B)")
 
                     Button {
                         if let base = model.beginReframeSelectedLayer() {

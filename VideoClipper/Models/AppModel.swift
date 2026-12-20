@@ -25,6 +25,8 @@ final class AppModel {
     var lastFrameFeedback: String?
     /// Shown once before the first video export when settings haven't been confirmed yet.
     var showFirstExportSheet = false
+    /// Confirmation alert before permanently overwriting the original source file.
+    var showOverwriteOriginalAlert = false
     /// True while a marker note field has focus — bare-key menu shortcuts
     /// (I/O/M/space/arrows) disable themselves so typing isn't hijacked.
     var isEditingNote = false
@@ -1069,6 +1071,27 @@ final class AppModel {
         clip.hasEdits || settings.exportScale != .original
     }
 
+    func canOverwriteOriginal(_ clip: Clip) -> Bool {
+        clip.isLoaded && canExport(clip) && !clip.exportState.isExporting
+    }
+
+    func requestOverwriteOriginal() {
+        guard let clip = selectedClip, canOverwriteOriginal(clip) else { return }
+        let ext = clip.url.pathExtension.lowercased()
+        if clip.proxyURL != nil || !["mp4", "m4v", "mov"].contains(ext) {
+            let label = ext.isEmpty ? "this file" : ".\(ext)"
+            errorMessage = "Cannot overwrite \(label) in place because export writes MP4/MOV. Use Export As… instead."
+            return
+        }
+        showOverwriteOriginalAlert = true
+    }
+
+    func confirmOverwriteOriginal() {
+        showOverwriteOriginalAlert = false
+        guard let clip = selectedClip, canOverwriteOriginal(clip) else { return }
+        performExport(clip, chooseDestination: false, overwriteOriginal: true)
+    }
+
     func outputDimensions(for clip: Clip) -> CGSize {
         EditMath.outputDimensions(
             baseSize: clip.videoSize,
@@ -1192,10 +1215,10 @@ final class AppModel {
         performExport(clip, chooseDestination: chooseDestination)
     }
 
-    private func performExport(_ clip: Clip, chooseDestination: Bool) {
+    private func performExport(_ clip: Clip, chooseDestination: Bool, overwriteOriginal: Bool = false) {
         guard clip.isLoaded, !clip.exportState.isExporting else { return }
         if clip.hasActiveTimeline {
-            exportTimeline(clip, chooseDestination: chooseDestination)
+            exportTimeline(clip, chooseDestination: chooseDestination, overwriteOriginal: overwriteOriginal)
             return
         }
         clip.exportState = .exporting
@@ -1216,6 +1239,10 @@ final class AppModel {
                     rotationQuarters: quarters, cropRect: crop,
                     muteAudio: muteAudio, outputShortEdge: outputShortEdge,
                     lockedAspect: lockedAspect, quality: quality)
+                if overwriteOriginal {
+                    try await self.finishOverwriteOriginal(clip, temp: temp)
+                    return
+                }
                 guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
@@ -1247,7 +1274,7 @@ final class AppModel {
     /// Timeline export: same destination conventions as the single-clip path.
     /// With the work area on, only its window (first in … last out) exports —
     /// notably skipping any leading black before the first layer.
-    private func exportTimeline(_ clip: Clip, chooseDestination: Bool) {
+    private func exportTimeline(_ clip: Clip, chooseDestination: Bool, overwriteOriginal: Bool = false) {
         clip.exportState = .exporting
         let layers = clip.timelineLayers
         let reversedURL = clip.reversedAsset.readyURL
@@ -1260,6 +1287,10 @@ final class AppModel {
                 let temp = try await TimelineComposer.export(
                     layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
                     rotationQuarters: quarters, cropRect: crop, range: range, quality: quality)
+                if overwriteOriginal {
+                    try await self.finishOverwriteOriginal(clip, temp: temp)
+                    return
+                }
                 guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
@@ -1279,6 +1310,33 @@ final class AppModel {
                 self.errorMessage = "Couldn't export timeline: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Atomically replaces `clip.url` with the freshly exported file, then resets
+    /// staged edits and reloads playback so edits are never double-applied.
+    private func finishOverwriteOriginal(_ clip: Clip, temp: URL) async throws {
+        let isSelected = (selectedClipID == clip.id)
+        if isSelected {
+            player.pause()
+            isPlaying = false
+            player.replaceCurrentItem(with: nil)
+        }
+        try ExportDestination.place(
+            temp, at: clip.url,
+            protecting: nil,
+            allowOverwrite: true
+        )
+        await clip.reloadFromDisk()
+        clip.exportState = .done(clip.url)
+        if isSelected, selectedClipID == clip.id, clip.isLoaded {
+            activeTool = nil
+            isFramingSegment = false
+            isFramingFullSource = false
+            selectedLayerID = nil
+            currentTime = 0
+            bindPlayer(to: clip)
+        }
+        AppLog.export.info("overwrote original \(clip.url.lastPathComponent, privacy: .public)")
     }
 
     /// Injectable for tests, so a test run never clobbers the real clipboard.

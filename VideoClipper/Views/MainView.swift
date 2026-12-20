@@ -59,6 +59,18 @@ struct MainView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .alert(
+            "Overwrite Original Video?",
+            isPresented: Bindable(model).showOverwriteOriginalAlert
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Overwrite Original", role: .destructive) {
+                model.confirmOverwriteOriginal()
+            }
+        } message: {
+            let name = model.selectedClip?.url.lastPathComponent ?? "this video"
+            Text("This will permanently replace \"\(name)\" with the exported edits. Re-encoding cannot be undone after closing.")
+        }
         .sheet(isPresented: Bindable(model).showFirstExportSheet) {
             FirstExportSheet(model: model, clip: model.selectedClip)
         }
@@ -334,7 +346,7 @@ private struct ControlsView: View {
                         Label("Saved", systemImage: "checkmark")
                             .font(.caption)
                     } else {
-                        Label("Save PNG", systemImage: "camera")
+                        Label("Frame PNG", systemImage: "camera")
                             .font(.caption)
                     }
                 }
@@ -347,7 +359,7 @@ private struct ControlsView: View {
                         .allowsHitTesting(false)
                 }
                 .disabled(!clip.isLoaded)
-                .help("Save current frame as full-resolution PNG (⌘E); cropped (⇧⌘E)")
+                .help("Capture current single frame as a PNG screenshot (⌘E); cropped (⇧⌘E). Does not convert the video.")
 
                 Button {
                     model.copyCurrentFramePNG()
@@ -455,22 +467,21 @@ private struct ControlsView: View {
                 }
 
                 Menu {
-                    Button("Export As…") { model.exportSelected(chooseDestination: true) }
-                    if let exported = clip.exportState.exportedURL {
-                        Button("Show Export in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([exported])
-                        }
+                    Button(clip.workingOutputURL != nil ? "Update Working Copy (⌘S)" : "Save Working Copy (⌘S)") {
+                        model.exportSelected()
+                    }
+                    Button("Export As… (⇧⌘S)") {
+                        model.exportSelected(chooseDestination: true)
                     }
                     Divider()
-                    Button("Save Frame as PNG") { model.saveCurrentFramePNG() }
-                        .disabled(!clip.isLoaded)
-                    Button("Save Cropped Frame as PNG") { model.saveCurrentFramePNG(applyCrop: true) }
-                        .disabled(!clip.isLoaded)
-                    Button("Copy Frame PNG") { model.copyCurrentFramePNG() }
-                        .disabled(!clip.isLoaded)
-                    if let pngURL = clip.lastSavedPngURL {
-                        Button("Show Last PNG in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([pngURL])
+                    Button("Overwrite Original…", role: .destructive) {
+                        model.requestOverwriteOriginal()
+                    }
+                    .disabled(!model.canOverwriteOriginal(clip))
+                    if let exported = clip.exportState.exportedURL {
+                        Divider()
+                        Button("Show Export in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([exported])
                         }
                     }
                     if model.settings.showAdvancedTools {
@@ -492,8 +503,8 @@ private struct ControlsView: View {
                 .disabled(!model.canExport(clip) || clip.exportState.isExporting)
                 .help(
                     clip.workingOutputURL.map {
-                        "Overwrite working copy \($0.lastPathComponent) (⌘S); original stays untouched. Export As… (⇧⌘S)"
-                    } ?? "Export a working copy (⌘S); Export As… (⇧⌘S)"
+                        "Update working copy \($0.lastPathComponent) (⌘S). Open menu for Export As… or Overwrite Original…"
+                    } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…"
                 )
             }
         }
@@ -713,22 +724,7 @@ private struct ControlsView: View {
     /// Photo2Mac-style superscript shortcut badge pinned to the top-trailing corner
     /// so buttons stay compact and never stretch horizontally.
     private func shortcutSuperscript(_ key: String, isActive: Bool) -> some View {
-        Text(key)
-            .font(.system(size: 8, weight: .bold, design: .rounded))
-            .lineLimit(1)
-            .fixedSize()
-            .foregroundStyle(isActive ? Color.white : Color.secondary)
-            .padding(.horizontal, key.count > 1 ? 3 : 2.5)
-            .frame(minWidth: 12, minHeight: 12)
-            .frame(height: 12)
-            .background(
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(isActive ? Color.accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.92))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .strokeBorder(Color.white.opacity(isActive ? 0.2 : 0.14), lineWidth: 0.5)
-            )
+        ShortcutSuperscript(key: key, isActive: isActive)
     }
 
     private func toolButton(
@@ -983,7 +979,7 @@ private struct FirstExportSheet: View {
             Text("Save Working Copy")
                 .font(.title3.weight(.semibold))
 
-            Text("The original video is never overwritten. Future edits saved with ⌘S update this copy automatically.")
+            Text("The original video stays untouched by default (or use Export ▾ → Overwrite Original… to replace it). Future edits saved with ⌘S update this copy automatically.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -1054,5 +1050,30 @@ private struct FirstExportSheet: View {
         }
         .padding(18)
         .frame(width: 420)
+    }
+}
+
+/// Shared superscript shortcut badge pinned to the top-trailing corner of toolbar buttons.
+struct ShortcutSuperscript: View {
+    let key: String
+    var isActive: Bool = false
+
+    var body: some View {
+        Text(key)
+            .font(.system(size: 8, weight: .bold, design: .rounded))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(isActive ? Color.white : Color.secondary)
+            .padding(.horizontal, key.count > 1 ? 3 : 2.5)
+            .frame(minWidth: 12, minHeight: 12)
+            .frame(height: 12)
+            .background(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(isActive ? Color.accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.92))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isActive ? 0.2 : 0.14), lineWidth: 0.5)
+            )
     }
 }

@@ -24,7 +24,7 @@ Forked from [tolkokolom/VideoClipper](https://github.com/tolkokolom/VideoClipper
 
 - **Zero heavy IDE requirement** — builds locally with macOS Command Line Tools (`swiftc`) in ~25s; no Xcode or `xcodegen` needed.
 - **No bundled FFmpeg** — stays `~3.1 MB` by calling a local `ffmpeg` binary only when needed for non-native containers or CRF compression.
-- **Non-destructive by default** — original videos are never overwritten; repeated `⌘S` saves update one remembered working copy atomically.
+- **Non-destructive by default** — original videos stay untouched on `⌘S` (updates one remembered working copy atomically), or explicitly choose **Export ▾ → Overwrite Original…** (with confirmation) to replace native `.mp4`/`.mov`/`.m4v` files in place.
 
 ---
 
@@ -88,6 +88,7 @@ If `ffmpeg` is not installed, Balanced/Compact/HEVC profiles fall back cleanly t
 | `C` | Toggle Crop tool (`Return` apply · `Esc` cancel) |
 | `S` | Toggle Scale tool (`Return` / `Esc` close) |
 | `L` | Toggle Timeline tool (Split, Crop Box, Speed) |
+| `B` | Split selected segment at playhead (inside Timeline) |
 | `R` / `⌘R` | Rotate `90°` clockwise |
 | `M` / `⌥M` | Toggle mute (strip audio on export) |
 | `⌘E` / `⇧⌘E` | Save current frame PNG (default / cropped) |

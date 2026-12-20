@@ -168,6 +168,32 @@ final class Clip: Identifiable {
         await loadTask?.value
     }
 
+    /// Resets staged edits and reloads metadata from disk (used after in-place overwrite).
+    func reloadFromDisk() async {
+        loadTask = nil
+        proxyURL = nil
+        stripThumbnails = []
+        posterImage = nil
+        trimStart = 0
+        trimEnd = 0
+        rotationSteps = 0
+        muteExplicitlyChanged = false
+        cropRect = EditMath.identityCrop
+        cropAspect = .original
+        markers = []
+        timelineLayers = []
+        reversedAsset = .idle
+        undoStack = []
+        redoStack = []
+        workingOutputURL = nil
+        loadFailed = false
+        loadErrorMessage = nil
+        isLoaded = false
+        let task = Task { await self.load() }
+        loadTask = task
+        await task.value
+    }
+
     var rotationQuarters: Int { ((rotationSteps % 4) + 4) % 4 }
     /// Displayed aspect after user rotation, before crop.
     var rotatedAspect: CGFloat { rotationQuarters % 2 == 0 ? videoAspect : 1 / videoAspect }

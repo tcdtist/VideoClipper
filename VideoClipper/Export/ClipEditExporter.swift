@@ -168,10 +168,12 @@ nonisolated enum ClipEditExporter {
         guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw ClipEditError.cannotCreateExportSession
         }
+        let ext = ["mp4", "m4v"].contains(sourceURL.pathExtension.lowercased()) ? "mp4" : "mov"
+        let fileType: AVFileType = ext == "mp4" ? .mp4 : .mov
         let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).mov")
+            .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).\(ext)")
         try? FileManager.default.removeItem(at: outputURL)
-        try await exportSession.export(to: outputURL, as: .mov)
+        try await exportSession.export(to: outputURL, as: fileType)
         return outputURL
     }
 
