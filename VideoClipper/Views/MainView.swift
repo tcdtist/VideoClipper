@@ -313,35 +313,39 @@ private struct ControlsView: View {
                 Button {
                     model.toggleMute()
                 } label: {
-                    HStack(spacing: 4) {
-                        Label(clip.isMuted ? "Muted" : "Mute",
-                              systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
-                            .font(.caption)
-                        shortcutBadge("M")
-                    }
+                    Label(clip.isMuted ? "Muted" : "Mute",
+                          systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                        .font(.caption)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(clip.isMuted ? .orange : nil)
+                .overlay(alignment: .topTrailing) {
+                    shortcutSuperscript("M", isActive: clip.isMuted)
+                        .offset(x: 4, y: -5)
+                        .allowsHitTesting(false)
+                }
                 .help("Toggle mute & strip audio on export (M or ⌥M)")
 
                 Button {
                     model.saveCurrentFramePNG()
                 } label: {
-                    HStack(spacing: 4) {
-                        if let feedback = model.lastFrameFeedback, feedback == "Saved PNG" {
-                            Label("Saved", systemImage: "checkmark")
-                                .font(.caption)
-                        } else {
-                            Label("Save PNG", systemImage: "camera")
-                                .font(.caption)
-                        }
-                        shortcutBadge("⌘E")
+                    if let feedback = model.lastFrameFeedback, feedback == "Saved PNG" {
+                        Label("Saved", systemImage: "checkmark")
+                            .font(.caption)
+                    } else {
+                        Label("Save PNG", systemImage: "camera")
+                            .font(.caption)
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(model.lastFrameFeedback == "Saved PNG" ? .green : nil)
+                .overlay(alignment: .topTrailing) {
+                    shortcutSuperscript("⌘E", isActive: false)
+                        .offset(x: 5, y: -5)
+                        .allowsHitTesting(false)
+                }
                 .disabled(!clip.isLoaded)
                 .help("Save current frame as full-resolution PNG (⌘E); cropped (⇧⌘E)")
 
@@ -382,11 +386,7 @@ private struct ControlsView: View {
             }
 
             if model.activeTool == .timeline {
-                if let id = model.selectedLayerID,
-                   let layer = clip.timelineLayers.first(where: { $0.id == id }) {
-                    segmentZoomBar(layer: layer)
-                }
-                TimelineTrackView(model: model, clip: clip)
+                TimelineTrackView(model: model, clip: clip, segmentDraftCrop: $segmentDraftCrop)
             } else {
                 // The lane is always up in Mark mode (mark-here button) and Trim mode
                 // (set in/out buttons), and whenever there are marker pins to show.
@@ -430,7 +430,7 @@ private struct ControlsView: View {
                            hasEdit: model.settings.exportScale != .original) {
                     model.toggleTool(.scale)
                 }
-                .help("Output resolution scale — Original / 1080p / 2K / 4K (S)")
+                .help("Output scale: \(model.settings.exportScale.label) — yellow dot means active (not Original) (S)")
 
                 toolButton("Timeline", systemImage: "rectangle.stack", shortcut: "L",
                            isActive: model.activeTool == .timeline,
@@ -506,89 +506,6 @@ private struct ControlsView: View {
     /// reads `0:00 / trimmedDuration` regardless of where the scrub seeks the player.
     private var playheadDisplayTime: Double {
         min(max(model.currentTime - clip.trimStart, 0), clip.trimmedDuration)
-    }
-
-    private func segmentZoomBar(layer: TimelineLayer) -> some View {
-        let hasCustomFrame = layer.customCropRect != nil || layer.zoom > 1.001
-        return HStack(spacing: 8) {
-            Image(systemName: "viewfinder")
-                .font(.caption)
-                .foregroundStyle(hasCustomFrame || model.isFramingSegment ? Color.orange : .secondary)
-            Text("Segment Frame:")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if model.isFramingSegment {
-                Text("Drag full-source frame (keeps ratio) · Only applies to selected segment")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Cancel") {
-                    model.isFramingSegment = false
-                    model.isFramingFullSource = false
-                    model.refreshTimelinePreview()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                Button("Apply Frame") {
-                    model.applySegmentCropRect(segmentDraftCrop, to: layer.id)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            } else {
-                Button {
-                    let base = layer.customCropRect ?? (clip.isCropped ? clip.cropRect : EditMath.identityCrop)
-                    segmentDraftCrop = base
-                    model.isFramingFullSource = true
-                    model.isFramingSegment = true
-                    model.refreshTimelinePreview()
-                } label: {
-                    Label("Reframe Segment", systemImage: "crop")
-                        .font(.caption)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Open full uncropped source for this segment to pick a different angle/zoom (same output ratio)")
-
-                Button {
-                    if let base = model.cropFromPlayheadOnward() {
-                        segmentDraftCrop = base
-                    }
-                } label: {
-                    Label("Crop From Here →", systemImage: "scissors.badge.ellipsis")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .help("Split at playhead and crop from here onward — keeps everything before untouched!")
-
-                Slider(
-                    value: Binding(
-                        get: { Double(layer.zoom) },
-                        set: { model.setLayerZoom(layer.id, zoom: CGFloat($0)) }
-                    ),
-                    in: 1.0...4.0,
-                    step: 0.05
-                )
-                .frame(maxWidth: 120)
-                .controlSize(.small)
-                Text(layer.customCropRect != nil ? "Custom" : String(format: "%.2f×", layer.zoom))
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 48, alignment: .trailing)
-                    .foregroundStyle(hasCustomFrame ? Color.orange : .secondary)
-
-                Spacer()
-
-                if hasCustomFrame {
-                    Button("Reset") {
-                        model.resetLayerZoom(layer.id)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-            }
-        }
-        .padding(.vertical, 2)
     }
 
     private var scaleBar: some View {
@@ -793,15 +710,24 @@ private struct ControlsView: View {
         .help(help)
     }
 
-    private func shortcutBadge(_ key: String) -> some View {
+    /// Photo2Mac-style superscript shortcut badge pinned to the top-trailing corner
+    /// so buttons stay compact and never stretch horizontally.
+    private func shortcutSuperscript(_ key: String, isActive: Bool) -> some View {
         Text(key)
-            .font(.system(size: 9, weight: .semibold, design: .rounded))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
+            .font(.system(size: 8, weight: .bold, design: .rounded))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(isActive ? Color.white : Color.secondary)
+            .padding(.horizontal, key.count > 1 ? 3 : 2.5)
+            .frame(minWidth: 12, minHeight: 12)
+            .frame(height: 12)
             .background(
                 RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(Color.primary.opacity(0.14))
+                    .fill(isActive ? Color.accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.92))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isActive ? 0.2 : 0.14), lineWidth: 0.5)
             )
     }
 
@@ -815,22 +741,25 @@ private struct ControlsView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Label(title, systemImage: systemImage)
-                if let shortcut {
-                    shortcutBadge(shortcut)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if hasEdit {
-                    Circle().fill(dotColor)
-                        .frame(width: 6, height: 6)
-                        .offset(x: 6, y: -4)
-                }
-            }
+            Label(title, systemImage: systemImage)
         }
         .buttonStyle(.bordered)
         .tint(isActive ? Color.accentColor : nil)
+        .overlay(alignment: .topLeading) {
+            if hasEdit {
+                Circle().fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .offset(x: -2, y: -2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let shortcut {
+                shortcutSuperscript(shortcut, isActive: isActive)
+                    .offset(x: 4, y: -5)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     /// Thin lane above the strip: one pin per marker at its timeline position, plus

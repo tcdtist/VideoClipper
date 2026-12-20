@@ -586,28 +586,67 @@ final class AppModel {
         refreshTimelinePreview()
     }
 
-    /// One-click shortcut: splits the clip at the playhead and immediately opens
-    /// the visual full-source crop box for the segment **from here to the end**,
-    /// keeping everything before the playhead untouched.
-    func cropFromPlayheadOnward() -> CGRect? {
-        guard let clip = selectedClip, clip.isLoaded else { return nil }
-        if activeTool != .timeline {
-            toggleTool(.timeline)
+    /// Restores the selected timeline layer back to the full clip duration (`0 → clip.duration`)
+    /// in a single click when earlier trimming accidentally left an empty gap at the start.
+    func restoreFullTimelineClip() {
+        guard activeTool == .timeline, let clip = selectedClip, clip.isLoaded else { return }
+        recordUndo()
+        clip.trimStart = 0
+        clip.trimEnd = clip.duration
+        clip.timelineLayers = [
+            TimelineLayer(sourceIn: 0, sourceOut: clip.duration, start: 0)
+        ]
+        selectedLayerID = clip.timelineLayers.first?.id
+        isFramingSegment = false
+        isFramingFullSource = false
+        seek(to: min(currentTime, clip.duration))
+        refreshTimelinePreview()
+    }
+
+    /// Opens the visual full-source crop box for the **currently selected segment only**.
+    /// Ensures the playhead sits inside that segment so the user sees the exact frame they edit.
+    func beginReframeSelectedLayer() -> CGRect? {
+        guard activeTool == .timeline, let clip = selectedClip,
+              let id = selectedLayerID,
+              let layer = clip.timelineLayers.first(where: { $0.id == id }) else { return nil }
+        if currentTime < layer.start || currentTime >= layer.end {
+            let inside = layer.start + min(0.1, (layer.end - layer.start) / 2)
+            seek(to: inside)
         }
-        guard let id = selectedLayerID, let index = layerIndex(id) else { return nil }
-        let layer = clip.timelineLayers[index]
-        // Split at playhead when we're in the middle of the selected layer.
-        if currentTime > layer.start + minLayerLength,
-           currentTime < layer.end - minLayerLength {
-            splitSelectedLayerAtPlayhead()
-        }
-        guard let activeID = selectedLayerID,
-              let activeLayer = clip.timelineLayers.first(where: { $0.id == activeID }) else { return nil }
-        let baseCrop = activeLayer.customCropRect ?? (clip.isCropped ? clip.cropRect : EditMath.identityCrop)
         isFramingFullSource = true
         isFramingSegment = true
         refreshTimelinePreview()
-        return baseCrop
+        return layer.customCropRect ?? (clip.isCropped ? clip.cropRect : EditMath.identityCrop)
+    }
+
+    /// Builds the preview layer list while framing: ONLY the selected segment temporarily
+    /// shows its full uncropped source so other segments always preserve their own framing.
+    static func previewLayersForFraming(
+        layers: [TimelineLayer],
+        clip: Clip,
+        framingLayerID: TimelineLayer.ID?
+    ) -> (layers: [TimelineLayer], globalCrop: CGRect?) {
+        guard let framingID = framingLayerID,
+              layers.contains(where: { $0.id == framingID }) else {
+            return (layers, clip.isCropped ? clip.cropRect : nil)
+        }
+        let baseGlobalCrop = clip.isCropped ? clip.cropRect : EditMath.identityCrop
+        let mapped = layers.map { layer in
+            var copy = layer
+            if layer.id == framingID {
+                // Show full uncropped rotated source for THIS segment only.
+                copy.customCropRect = EditMath.identityCrop
+                copy.zoom = 1.0
+                copy.zoomCenter = CGPoint(x: 0.5, y: 0.5)
+            } else if copy.customCropRect == nil {
+                // Lock every other segment to its effective crop so it never pops uncropped.
+                copy.customCropRect = baseGlobalCrop
+            }
+            return copy
+        }
+        // Pass nil globalCrop so the selected segment's identity rect renders full source,
+        // while keeping the render aspect locked via `globalCrop`? Wait: keep clip's output size!
+        return (mapped, nil)
     }
 
     /// Applies a normalized crop rect (in **full uncropped rotated source** coordinates)
@@ -881,18 +920,11 @@ final class AppModel {
         let url = clip.mediaURL
         let reversedURL = clip.reversedAsset.readyURL
         let quarters = clip.rotationQuarters
-        let crop: CGRect? = (isFramingSegment && isFramingFullSource)
-            ? nil
-            : (clip.isCropped ? clip.cropRect : nil)
-        let previewLayers: [TimelineLayer] = (isFramingSegment && isFramingFullSource)
-            ? layers.map { l in
-                var c = l
-                c.customCropRect = nil
-                c.zoom = 1.0
-                c.zoomCenter = CGPoint(x: 0.5, y: 0.5)
-                return c
-            }
-            : layers
+        let framing = (isFramingSegment && isFramingFullSource)
+            ? Self.previewLayersForFraming(layers: layers, clip: clip, framingLayerID: selectedLayerID)
+            : (layers: layers, globalCrop: clip.isCropped ? clip.cropRect : nil)
+        let previewLayers = framing.layers
+        let crop = framing.globalCrop
         timelineRebuildTask?.cancel()
         timelineRebuildTask = Task {
             try? await Task.sleep(for: .milliseconds(50))

@@ -13,6 +13,7 @@ import SwiftUI
 struct TimelineTrackView: View {
     let model: AppModel
     @Bindable var clip: Clip
+    @Binding var segmentDraftCrop: CGRect
 
     private let rowHeight: CGFloat = 24
     /// Explicit gesture space for track rows — drag locations on an .offset bar
@@ -67,95 +68,130 @@ struct TimelineTrackView: View {
         .onChange(of: model.selectedClipID) { zoom = 1 }
     }
 
-    /// Dedicated non-overlapping action bar above the timeline ruler.
+    /// Dedicated single non-overlapping action bar above the timeline ruler.
     private var zoomControls: some View {
         HStack(spacing: 8) {
             if let id = model.selectedLayerID,
                let layer = clip.timelineLayers.first(where: { $0.id == id }) {
-                Button { model.splitSelectedLayerAtPlayhead() } label: {
-                    Label("Split", systemImage: "scissors")
+                if model.isFramingSegment {
+                    Text("Drag box on video for this segment only")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Spacer(minLength: 8)
+                    Button("Cancel") {
+                        model.isFramingSegment = false
+                        model.isFramingFullSource = false
+                        model.refreshTimelinePreview()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("Apply Frame") {
+                        model.applySegmentCropRect(segmentDraftCrop, to: layer.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Button { model.splitSelectedLayerAtPlayhead() } label: {
+                        Label("Split", systemImage: "scissors")
+                    }
+                    .disabled(model.currentTime <= layer.start + model.minLayerLength
+                              || model.currentTime >= layer.end - model.minLayerLength)
+                    .help("Split this clip at the playhead into two independent segments")
+
+                    Button {
+                        if let base = model.beginReframeSelectedLayer() {
+                            segmentDraftCrop = base
+                        }
+                    } label: {
+                        Label(layer.customCropRect != nil ? "Reframe (Custom)" : "Reframe", systemImage: "crop")
+                            .foregroundStyle(layer.customCropRect != nil ? Color.orange : Color.primary)
+                    }
+                    .help("Change crop/angle for THIS segment only (other segments stay unchanged)")
+
+                    if layer.customCropRect != nil || layer.zoom > 1.001 {
+                        Button("Reset Frame") {
+                            model.resetLayerZoom(layer.id)
+                        }
+                        .foregroundStyle(.secondary)
+                        .help("Restore this segment to the clip's default crop")
+                    }
+
+                    Divider().frame(height: 12)
+
+                    Menu {
+                        ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
+                            Button(speed == 1.0 ? "1× (Normal)" : "\(Self.formatSpeed(speed))×") {
+                                model.setLayerSpeed(layer.id, speed: speed)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "speedometer")
+                            Text("\(Self.formatSpeed(layer.speed))×")
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.primary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Playback speed for selected segment only")
+
+                    Divider().frame(height: 12)
+
+                    Button { model.duplicateLayer(layer.id) } label: {
+                        Image(systemName: "plus.square.on.square")
+                    }
+                    .help("Duplicate segment")
+                    Button { model.toggleReverse(layer.id) } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .foregroundStyle(layer.reversed ? Color.cyan : Color.secondary)
+                    }
+                    .help(layer.reversed ? "Play forward" : "Reverse segment")
+                    Button { model.deleteLayer(layer.id) } label: {
+                        Image(systemName: "trash")
+                    }
+                    .help("Delete segment (⌫)")
+
+                    Spacer(minLength: 8)
+
+                    if let first = clip.timelineLayers.first,
+                       clip.timelineLayers.count == 1,
+                       (first.start > 0.05 || first.end < clip.duration - 0.05) {
+                        Button("Full Clip") {
+                            model.restoreFullTimelineClip()
+                        }
+                        .foregroundStyle(.cyan)
+                        .help("Restore full video (0 → end) so you can split and reframe cleanly")
+                    }
                 }
-                .disabled(model.currentTime <= layer.start + model.minLayerLength
-                          || model.currentTime >= layer.end - model.minLayerLength)
-                .help("Split segment at playhead")
+            } else {
+                Spacer(minLength: 8)
+                if clip.timelineLayers.isEmpty {
+                    Button("Full Clip") { model.restoreFullTimelineClip() }
+                        .foregroundStyle(.cyan)
+                }
+            }
+
+            if !model.isFramingSegment {
+                Button { model.workAreaEnabled.toggle() } label: {
+                    Image(systemName: "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right")
+                        .foregroundStyle(model.workAreaEnabled ? Color.cyan : Color.secondary)
+                }
+                .help("Work area — limit playback & export to layers' span")
 
                 Divider().frame(height: 12)
 
-                Menu {
-                    Button("1× (Original frame)") { model.resetLayerZoom(layer.id) }
-                    ForEach([1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0], id: \.self) { z in
-                        Button("\(Self.formatSpeed(z))× Zoom") {
-                            model.recordUndo()
-                            model.setLayerZoom(layer.id, zoom: CGFloat(z))
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "viewfinder")
-                        Text("Zoom \(Self.formatSpeed(Double(layer.zoom)))×")
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : Color.primary)
+                Button { zoom = max(1, zoom / 1.5) } label: {
+                    Image(systemName: "minus.magnifyingglass")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Frame zoom/crop for selected segment only")
-
-                Menu {
-                    ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
-                        Button(speed == 1.0 ? "1× (Normal)" : "\(Self.formatSpeed(speed))×") {
-                            model.setLayerSpeed(layer.id, speed: speed)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "speedometer")
-                        Text("\(Self.formatSpeed(layer.speed))×")
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.primary)
+                .disabled(zoom <= 1)
+                .help("Zoom timeline out")
+                Button { zoom = min(16, zoom * 1.5) } label: {
+                    Image(systemName: "plus.magnifyingglass")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Playback speed for selected segment only")
-
-                Divider().frame(height: 12)
-
-                Button { model.duplicateLayer(layer.id) } label: {
-                    Image(systemName: "plus.square.on.square")
-                }
-                .help("Duplicate segment")
-                Button { model.toggleReverse(layer.id) } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .foregroundStyle(layer.reversed ? Color.cyan : Color.secondary)
-                }
-                .help(layer.reversed ? "Play forward" : "Reverse segment")
-                Button { model.deleteLayer(layer.id) } label: {
-                    Image(systemName: "trash")
-                }
-                .help("Delete segment (⌫)")
+                .disabled(zoom >= 16)
+                .help("Zoom timeline in")
             }
-
-            Spacer(minLength: 8)
-
-            Button { model.workAreaEnabled.toggle() } label: {
-                Image(systemName: "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right")
-                    .foregroundStyle(model.workAreaEnabled ? Color.cyan : Color.secondary)
-            }
-            .help("Work area — limit playback & export to layers' span")
-
-            Divider().frame(height: 12)
-
-            Button { zoom = max(1, zoom / 1.5) } label: {
-                Image(systemName: "minus.magnifyingglass")
-            }
-            .disabled(zoom <= 1)
-            .help("Zoom timeline out")
-            Button { zoom = min(16, zoom * 1.5) } label: {
-                Image(systemName: "plus.magnifyingglass")
-            }
-            .disabled(zoom >= 16)
-            .help("Zoom timeline in")
         }
         .buttonStyle(.plain)
         .font(.system(size: 11))
