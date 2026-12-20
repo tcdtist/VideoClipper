@@ -16,8 +16,11 @@ struct TimelineLayer: Identifiable, Sendable {
     nonisolated var sourceOut: Double
     nonisolated var start: Double
     nonisolated var reversed = false
+    /// Per-layer playback speed multiplier (1.0 = normal, 2.0 = 2× faster, 0.5 = slow-mo).
+    nonisolated var speed: Double = 1.0
 
-    nonisolated var end: Double { start + (sourceOut - sourceIn) }
+    nonisolated var sourceDuration: Double { max(0, sourceOut - sourceIn) }
+    nonisolated var end: Double { start + sourceDuration / max(0.05, speed) }
 }
 
 /// One reversed media file per clip serves all its reversed layers.

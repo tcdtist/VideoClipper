@@ -376,20 +376,20 @@ private struct ControlsView: View {
                 }
                 .help("Output resolution scale — Original / 1080p / 2K / 4K (S)")
 
+                toolButton("Timeline", systemImage: "rectangle.stack",
+                           isActive: model.activeTool == .timeline,
+                           hasEdit: clip.hasActiveTimeline, dotColor: .cyan) {
+                    model.toggleTool(.timeline)
+                }
+                .disabled(!clip.isLoaded)
+                .help("Timeline — split, speed-scale a segment, reverse, and stack layers")
+
                 if model.settings.showAdvancedTools {
                     toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
                                hasEdit: !clip.markers.isEmpty, dotColor: .cyan) {
                         model.toggleTool(.marker)
                     }
                     .help("Frame markers — M at the playhead; copy frames for an agent")
-
-                    toolButton("Timeline", systemImage: "rectangle.stack",
-                               isActive: model.activeTool == .timeline,
-                               hasEdit: clip.hasActiveTimeline, dotColor: .cyan) {
-                        model.toggleTool(.timeline)
-                    }
-                    .disabled(!clip.isLoaded)
-                    .help("Timeline — duplicate/reverse/trim/offset layers; drag rows to restack")
                 }
 
                 Spacer()
@@ -872,11 +872,11 @@ private struct CaptureSettingsPopover: View {
 
             Divider()
 
-            Toggle("Show Advanced Tools (Mark / Timeline)", isOn: $settings.showAdvancedTools)
+            Toggle("Show Advanced Tools (Mark)", isOn: $settings.showAdvancedTools)
                 .font(.callout)
                 .onChange(of: settings.showAdvancedTools) { _, enabled in
-                    if !enabled, model.activeTool == .marker || model.activeTool == .timeline {
-                        model.toggleTool(model.activeTool!)
+                    if !enabled, model.activeTool == .marker {
+                        model.toggleTool(.marker)
                     }
                 }
         }

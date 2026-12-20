@@ -69,6 +69,28 @@ struct TimelineTrackView: View {
         HStack(spacing: 8) {
             if let id = model.selectedLayerID,
                let layer = clip.timelineLayers.first(where: { $0.id == id }) {
+                Button { model.splitSelectedLayerAtPlayhead() } label: {
+                    Image(systemName: "scissors")
+                }
+                .disabled(model.currentTime <= layer.start + model.minLayerLength
+                          || model.currentTime >= layer.end - model.minLayerLength)
+                .help("Split layer at playhead")
+
+                Menu {
+                    ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
+                        Button(speed == 1.0 ? "1× (Normal)" : "\(Self.formatSpeed(speed))×") {
+                            model.setLayerSpeed(layer.id, speed: speed)
+                        }
+                    }
+                } label: {
+                    Text("\(Self.formatSpeed(layer.speed))×")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Speed scale for selected segment only (0.25× slow-mo → 4× fast)")
+
                 Button { model.duplicateLayer(layer.id) } label: {
                     Image(systemName: "plus.square.on.square")
                 }
@@ -272,10 +294,19 @@ struct TimelineTrackView: View {
     }
 
     private func label(for layer: TimelineLayer, zIndex: Int) -> String {
-        let length = layer.sourceOut - layer.sourceIn
+        let length = layer.end - layer.start
+        let speedTag = abs(layer.speed - 1.0) > 1e-4 ? " · \(Self.formatSpeed(layer.speed))×" : ""
         let rendering = layer.reversed && clip.reversedAsset.isRendering
-        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s"
+        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s\(speedTag)"
             + (rendering ? " · reversing…" : "")
+    }
+
+    private static func formatSpeed(_ speed: Double) -> String {
+        if abs(speed.rounded() - speed) < 1e-4 {
+            return String(Int(speed.rounded()))
+        }
+        return String(format: "%.2f", speed)
+            .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
     }
 
     /// One gesture covers select, move, edge-trim, and vertical z-reorder. The
@@ -330,13 +361,15 @@ struct TimelineTrackView: View {
                     let steps = Int((-value.translation.height / rowHeight).rounded())
                     model.moveLayer(layer.id, toIndex: origin.zIndex + steps)
                 case .trimIn:
-                    model.trimLayerLeadingEdge(layer.id, sourceIn: origin.sourceIn + deltaSeconds)
+                    let speed = max(0.05, layer.speed)
+                    model.trimLayerLeadingEdge(layer.id, sourceIn: origin.sourceIn + deltaSeconds * speed)
                     // Playhead + preview follow the edge being trimmed.
                     if let fresh = clip.timelineLayers.first(where: { $0.id == layer.id }) {
                         model.seek(to: fresh.start)
                     }
                 case .trimOut:
-                    model.trimLayer(layer.id, sourceIn: nil, sourceOut: origin.sourceOut + deltaSeconds)
+                    let speed = max(0.05, layer.speed)
+                    model.trimLayer(layer.id, sourceIn: nil, sourceOut: origin.sourceOut + deltaSeconds * speed)
                     if let fresh = clip.timelineLayers.first(where: { $0.id == layer.id }) {
                         model.seek(to: fresh.end)
                     }

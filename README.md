@@ -38,7 +38,7 @@ Forked from [tolkokolom/VideoClipper](https://github.com/tolkokolom/VideoClipper
 - **Full-Resolution PNG Capture (`⌘E`)** — saves lossless PNG frames at native resolution (optional crop toggle via `⇧⌘E`) or copies to clipboard (`⌥⌘C`). Configure naming mode (`Video name + time`, `Date + time`, `Video name + date`, `Prefix + number`) and destination folder in `⚙`.
 - **Working-Copy Export (`⌘S`)** — asks once for folder, naming mode, and quality profile, then remembers your settings. Subsequent `⌘S` clicks update that working copy without creating `-2` / `-3` duplicates.
 - **Automatic Proxy Fallback** — non-native formats/codecs (e.g., `.webm`, AV1, VP9, `.mkv`) transparently convert to a cached H.264/AAC proxy using local `ffmpeg` if installed.
-- **Minimal UI** — `Mark` and `Timeline` tools remain hidden by default and can be toggled on via `⚙ → Show Advanced Tools`.
+- **Minimal UI** — `Mark` stays hidden by default (`⚙ → Show Advanced Tools`); `Timeline` is visible directly so you can **split** any clip into segments and **speed-scale (`0.25×` → `4×`)** only the selected segment while leaving the rest untouched.
 
 ---
 

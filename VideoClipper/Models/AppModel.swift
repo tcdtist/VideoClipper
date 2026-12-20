@@ -492,6 +492,7 @@ final class AppModel {
     func pruneTrivialTimeline() {
         guard let clip = selectedClip, clip.timelineLayers.count == 1,
               let layer = clip.timelineLayers.first, !layer.reversed,
+              abs(layer.speed - 1.0) < 1e-4,
               abs(layer.start) < 1e-9,
               abs(layer.sourceIn - clip.trimStart) < 1e-9,
               abs(layer.sourceOut - clip.trimEnd) < 1e-9 else { return }
@@ -509,9 +510,57 @@ final class AppModel {
         let source = clip.timelineLayers[index]
         let copy = TimelineLayer(
             sourceIn: source.sourceIn, sourceOut: source.sourceOut,
-            start: source.start, reversed: source.reversed)
+            start: source.start, reversed: source.reversed, speed: source.speed)
         clip.timelineLayers.insert(copy, at: index + 1)
         selectedLayerID = copy.id
+        refreshTimelinePreview()
+    }
+
+    /// Splits the selected layer at the current playhead into two contiguous segments
+    /// so only one segment can be speed-scaled without affecting the rest.
+    func splitSelectedLayerAtPlayhead() {
+        guard activeTool == .timeline, let clip = selectedClip,
+              let id = selectedLayerID, let index = layerIndex(id) else { return }
+        let layer = clip.timelineLayers[index]
+        let minSplitOffset = minLayerLength
+        guard currentTime > layer.start + minSplitOffset,
+              currentTime < layer.end - minSplitOffset else { return }
+        recordUndo()
+        let splitSource = layer.sourceIn + (currentTime - layer.start) * max(0.05, layer.speed)
+        var left = layer
+        left.sourceOut = splitSource
+        let right = TimelineLayer(
+            sourceIn: splitSource,
+            sourceOut: layer.sourceOut,
+            start: currentTime,
+            reversed: layer.reversed,
+            speed: layer.speed
+        )
+        clip.timelineLayers[index] = left
+        clip.timelineLayers.insert(right, at: index + 1)
+        selectedLayerID = right.id
+        refreshTimelinePreview()
+    }
+
+    /// Sets speed for a single layer and ripples any following contiguous/same-chain
+    /// layers so there is no awkward gap or overlap after scaling one segment.
+    func setLayerSpeed(_ id: TimelineLayer.ID, speed requested: Double) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        let clamped = min(max(0.25, requested), 8.0)
+        let oldEnd = clip.timelineLayers[index].end
+        guard abs(clip.timelineLayers[index].speed - clamped) > 1e-4 else { return }
+        recordUndo()
+        clip.timelineLayers[index].speed = clamped
+        let newEnd = clip.timelineLayers[index].end
+        let delta = newEnd - oldEnd
+        // Shift layers that started at or after the old end so adjacent segments stay glued.
+        if abs(delta) > 1e-4 {
+            for i in clip.timelineLayers.indices where i != index {
+                if clip.timelineLayers[i].start >= oldEnd - 0.02 {
+                    clip.timelineLayers[i].start = max(0, clip.timelineLayers[i].start + delta)
+                }
+            }
+        }
         refreshTimelinePreview()
     }
 
@@ -552,7 +601,7 @@ final class AppModel {
     func setLayerStart(_ id: TimelineLayer.ID, seconds: Double, snapTolerance: Double) {
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
         let layer = clip.timelineLayers[index]
-        let length = layer.sourceOut - layer.sourceIn
+        let length = layer.end - layer.start
         let desired = max(0, seconds)
 
         var candidates: [Double] = [0, currentTime]
@@ -611,8 +660,8 @@ final class AppModel {
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
         var layer = clip.timelineLayers[index]
         var clamped = min(max(0, requested), layer.sourceOut - minLayerLength)
-        clamped = max(clamped, layer.sourceIn - layer.start)   // start may not go below 0
-        layer.start += clamped - layer.sourceIn
+        clamped = max(clamped, layer.sourceIn - layer.start * max(0.05, layer.speed))   // start may not go below 0
+        layer.start += (clamped - layer.sourceIn) / max(0.05, layer.speed)
         layer.sourceIn = clamped
         clip.timelineLayers[index] = layer
         refreshTimelinePreview()
@@ -624,7 +673,7 @@ final class AppModel {
         guard activeTool == .timeline, let clip = selectedClip, let id = selectedLayerID,
               let layer = clip.timelineLayers.first(where: { $0.id == id }) else { return }
         recordUndo()
-        trimLayerLeadingEdge(id, sourceIn: layer.sourceIn + (currentTime - layer.start))
+        trimLayerLeadingEdge(id, sourceIn: layer.sourceIn + (currentTime - layer.start) * max(0.05, layer.speed))
     }
 
     /// ] riding the timeline playhead: the selected layer ends at the playhead.
@@ -632,7 +681,7 @@ final class AppModel {
         guard activeTool == .timeline, let clip = selectedClip, let id = selectedLayerID,
               let layer = clip.timelineLayers.first(where: { $0.id == id }) else { return }
         recordUndo()
-        trimLayer(id, sourceIn: nil, sourceOut: layer.sourceIn + (currentTime - layer.start))
+        trimLayer(id, sourceIn: nil, sourceOut: layer.sourceIn + (currentTime - layer.start) * max(0.05, layer.speed))
     }
 
     /// Flips direction and mirrors the trim window (in,out → D−out,D−in) so the
@@ -1027,11 +1076,12 @@ final class AppModel {
         let quarters = clip.rotationQuarters
         let crop = clip.isCropped ? clip.cropRect : nil
         let range = workAreaEnabled ? Self.layerSpan(of: clip) : nil
+        let quality = settings.exportQuality
         Task {
             do {
                 let temp = try await TimelineComposer.export(
                     layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
-                    rotationQuarters: quarters, cropRect: crop, range: range)
+                    rotationQuarters: quarters, cropRect: crop, range: range, quality: quality)
                 guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)

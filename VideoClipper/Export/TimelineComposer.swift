@@ -100,12 +100,22 @@ nonisolated enum TimelineComposer {
                 throw TimelineComposerError.cannotBuild
             }
             let mediaTrack = (layer.reversed ? reversedTrack : nil) ?? sourceTrack
-            try track.insertTimeRange(
-                CMTimeRange(
-                    start: CMTime(seconds: layer.sourceIn, preferredTimescale: 600),
-                    end: CMTime(seconds: layer.sourceOut, preferredTimescale: 600)),
-                of: mediaTrack,
-                at: CMTime(seconds: layer.start, preferredTimescale: 600))
+            let sourceRange = CMTimeRange(
+                start: CMTime(seconds: layer.sourceIn, preferredTimescale: 600),
+                end: CMTime(seconds: layer.sourceOut, preferredTimescale: 600)
+            )
+            let insertAt = CMTime(seconds: layer.start, preferredTimescale: 600)
+            try track.insertTimeRange(sourceRange, of: mediaTrack, at: insertAt)
+            if abs(layer.speed - 1.0) > 1e-4 {
+                let targetDuration = CMTime(
+                    seconds: layer.sourceDuration / max(0.05, layer.speed),
+                    preferredTimescale: 600
+                )
+                track.scaleTimeRange(
+                    CMTimeRange(start: insertAt, duration: sourceRange.duration),
+                    toDuration: targetDuration
+                )
+            }
             compositionTracks.append(track)
         }
 
@@ -165,13 +175,22 @@ nonisolated enum TimelineComposer {
         reversedURL: URL?,
         rotationQuarters: Int,
         cropRect: CGRect?,
-        range: (start: Double, end: Double)? = nil
+        range: (start: Double, end: Double)? = nil,
+        quality: ExportQuality = .h264Highest
     ) async throws -> URL {
         let (composition, videoComposition) = try await makeComposition(
             layers: layers, sourceURL: sourceURL, reversedURL: reversedURL,
             rotationQuarters: rotationQuarters, cropRect: cropRect)
+        let nativePreset: String = switch quality {
+        case .h264Compact:
+            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetMediumQuality : AVAssetExportPresetHighestQuality
+        case .hevcCompact:
+            MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+        case .h264Balanced, .h264Highest:
+            AVAssetExportPresetHighestQuality
+        }
         guard let session = AVAssetExportSession(
-            asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+            asset: composition, presetName: nativePreset) else {
             throw TimelineComposerError.cannotBuild
         }
         session.videoComposition = videoComposition
@@ -184,6 +203,11 @@ nonisolated enum TimelineComposer {
             .appendingPathComponent("VideoClipperTimeline-\(UUID().uuidString).mp4")
         try? FileManager.default.removeItem(at: output)
         try await session.export(to: output, as: .mp4)
+        if let compressed = try await MediaProxy.compressMP4(
+            inputURL: output, quality: quality, muteAudio: true) {
+            try? FileManager.default.removeItem(at: output)
+            return compressed
+        }
         return output
     }
 }
