@@ -204,15 +204,55 @@ final class AppModel {
         select(clips[target])
     }
 
+    /// Stack of recently closed clip URLs (most recent last) for ⇧⌘T reopen.
+    private(set) var recentlyClosedURLs: [URL] = []
+    private let maxRecentlyClosed = 20
+    var canReopenClosedClip: Bool { !recentlyClosedURLs.isEmpty }
+
     func remove(_ clip: Clip) {
         guard let index = clips.firstIndex(where: { $0.id == clip.id }) else { return }
+        rememberClosedURL(clip.url)
         clips.remove(at: index)
         if selectedClipID == clip.id {
+            player.pause()
+            isPlaying = false
             selectedClipID = nil
             player.replaceCurrentItem(with: nil)
             if let next = clips.indices.contains(index) ? clips[index] : clips.last {
                 select(next)
+            } else {
+                activeTool = nil
+                isFramingSegment = false
+                isFramingFullSource = false
+                selectedLayerID = nil
+                currentTime = 0
             }
+        }
+    }
+
+    /// Closes the active clip (⌘W); if no clips remain open, closes the window.
+    func closeSelectedClip() {
+        if let clip = selectedClip {
+            remove(clip)
+        } else {
+            NSApp.keyWindow?.performClose(nil)
+        }
+    }
+
+    /// Reopens the most recently closed clip that still exists on disk (⇧⌘T).
+    func reopenClosedClip() {
+        while let url = recentlyClosedURLs.popLast() {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            addClips(urls: [url])
+            return
+        }
+    }
+
+    private func rememberClosedURL(_ url: URL) {
+        recentlyClosedURLs.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        recentlyClosedURLs.append(url)
+        if recentlyClosedURLs.count > maxRecentlyClosed {
+            recentlyClosedURLs.removeFirst(recentlyClosedURLs.count - maxRecentlyClosed)
         }
     }
 

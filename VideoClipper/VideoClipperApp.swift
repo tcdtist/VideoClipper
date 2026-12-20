@@ -55,6 +55,14 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(replacing: .saveItem) {
+            Button(model.selectedClip != nil ? "Close Clip" : "Close Window") {
+                model.closeSelectedClip()
+            }
+            .keyboardShortcut("w")
+            Button("Reopen Closed Clip") { model.reopenClosedClip() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!model.canReopenClosedClip)
+            Divider()
             Button("Export") { model.exportSelected() }
                 .keyboardShortcut("s")
                 .disabled(model.selectedClip == nil)

@@ -98,6 +98,7 @@ If `ffmpeg` is not installed, Balanced/Compact/HEVC profiles fall back cleanly t
 | `⌘Z` / `⇧⌘Z` | Undo / Redo |
 | `⌘←` / `⌘→` | Previous / next clip in bin |
 | `⌘O` / `⌘⌫` | Open videos · Remove clip from bin |
+| `⌘W` / `⇧⌘T` | Close active clip (or window if empty) · Reopen closed clip |
 
 *(Single-key shortcuts automatically disable while editing text fields.)*
 
