@@ -77,19 +77,42 @@ struct TimelineTrackView: View {
                 .help("Split layer at playhead")
 
                 Menu {
+                    Button("1× (Original frame)") { model.resetLayerZoom(layer.id) }
+                    ForEach([1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0], id: \.self) { z in
+                        Button("\(Self.formatSpeed(z))× Zoom") {
+                            model.recordUndo()
+                            model.setLayerZoom(layer.id, zoom: CGFloat(z))
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "viewfinder")
+                        Text("\(Self.formatSpeed(Double(layer.zoom)))×")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : Color.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Frame zoom/crop for selected segment only (drag on canvas to pan)")
+
+                Menu {
                     ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
                         Button(speed == 1.0 ? "1× (Normal)" : "\(Self.formatSpeed(speed))×") {
                             model.setLayerSpeed(layer.id, speed: speed)
                         }
                     }
                 } label: {
-                    Text("\(Self.formatSpeed(layer.speed))×")
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.secondary)
+                    HStack(spacing: 2) {
+                        Image(systemName: "speedometer")
+                        Text("\(Self.formatSpeed(layer.speed))×")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.secondary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Speed scale for selected segment only (0.25× slow-mo → 4× fast)")
+                .help("Playback speed for selected segment only (0.25× slow-mo → 4× fast)")
 
                 Button { model.duplicateLayer(layer.id) } label: {
                     Image(systemName: "plus.square.on.square")
@@ -295,9 +318,10 @@ struct TimelineTrackView: View {
 
     private func label(for layer: TimelineLayer, zIndex: Int) -> String {
         let length = layer.end - layer.start
+        let zoomTag = layer.zoom > 1.001 ? " · 🔍\(Self.formatSpeed(Double(layer.zoom)))×" : ""
         let speedTag = abs(layer.speed - 1.0) > 1e-4 ? " · \(Self.formatSpeed(layer.speed))×" : ""
         let rendering = layer.reversed && clip.reversedAsset.isRendering
-        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s\(speedTag)"
+        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s\(zoomTag)\(speedTag)"
             + (rendering ? " · reversing…" : "")
     }
 

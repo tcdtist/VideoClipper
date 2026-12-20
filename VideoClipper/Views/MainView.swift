@@ -71,8 +71,15 @@ struct MainView: View {
                         player: model.player,
                         visibleRect: ZoomMath.visibleRect(zoomState),
                         onWheel: { deltaY, anchor in
-                            guard model.activeTool != .crop, model.activeTool != .marker,
-                                  model.activeTool != .timeline else { return }
+                            if model.activeTool == .timeline,
+                               let id = model.selectedLayerID,
+                               let layer = clip.timelineLayers.first(where: { $0.id == id }) {
+                                let factor = deltaY > 0 ? 1.05 : (1.0 / 1.05)
+                                let next = min(max(1.0, layer.zoom * factor), 4.0)
+                                model.setLayerZoom(id, zoom: next)
+                                return
+                            }
+                            guard model.activeTool != .crop, model.activeTool != .marker else { return }
                             zoomState = ZoomMath.wheelZoom(
                                 zoomState, anchor: anchor, deltaY: deltaY,
                                 within: videoFrac(for: clip, in: geo.size)
@@ -80,8 +87,14 @@ struct MainView: View {
                             minimapEngaged(hideAfter: 0.6)
                         },
                         onPinch: { factor, anchor in
-                            guard model.activeTool != .crop, model.activeTool != .marker,
-                                  model.activeTool != .timeline else { return }
+                            if model.activeTool == .timeline,
+                               let id = model.selectedLayerID,
+                               let layer = clip.timelineLayers.first(where: { $0.id == id }) {
+                                let next = min(max(1.0, layer.zoom * factor), 4.0)
+                                model.setLayerZoom(id, zoom: next)
+                                return
+                            }
+                            guard model.activeTool != .crop, model.activeTool != .marker else { return }
                             zoomState = ZoomMath.zoom(
                                 zoomState, anchor: anchor, factor: factor,
                                 within: videoFrac(for: clip, in: geo.size)
@@ -89,8 +102,20 @@ struct MainView: View {
                             minimapEngaged(hideAfter: nil)
                         },
                         onPan: { dxFrac, dyFrac in
+                            if model.activeTool == .timeline,
+                               let id = model.selectedLayerID,
+                               let layer = clip.timelineLayers.first(where: { $0.id == id }),
+                               layer.zoom > 1.001 {
+                                let inv = 1.0 / layer.zoom
+                                let next = CGPoint(
+                                    x: layer.zoomCenter.x - dxFrac * inv,
+                                    y: layer.zoomCenter.y - dyFrac * inv
+                                )
+                                model.setLayerZoomCenter(id, center: next)
+                                return
+                            }
                             guard model.activeTool != .crop, model.activeTool != .marker,
-                                  model.activeTool != .timeline, zoomState.zoom > 1 else { return }
+                                  zoomState.zoom > 1 else { return }
                             zoomState = ZoomMath.pan(
                                 zoomState, dxFrac: dxFrac, dyFrac: dyFrac,
                                 within: videoFrac(for: clip, in: geo.size)
@@ -330,6 +355,10 @@ private struct ControlsView: View {
             }
 
             if model.activeTool == .timeline {
+                if let id = model.selectedLayerID,
+                   let layer = clip.timelineLayers.first(where: { $0.id == id }) {
+                    segmentZoomBar(layer: layer)
+                }
                 TimelineTrackView(model: model, clip: clip)
             } else {
                 // The lane is always up in Mark mode (mark-here button) and Trim mode
@@ -450,6 +479,49 @@ private struct ControlsView: View {
     /// reads `0:00 / trimmedDuration` regardless of where the scrub seeks the player.
     private var playheadDisplayTime: Double {
         min(max(model.currentTime - clip.trimStart, 0), clip.trimmedDuration)
+    }
+
+    private func segmentZoomBar(layer: TimelineLayer) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "viewfinder")
+                .font(.caption)
+                .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
+            Text("Segment Zoom:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Slider(
+                value: Binding(
+                    get: { Double(layer.zoom) },
+                    set: { model.setLayerZoom(layer.id, zoom: CGFloat($0)) }
+                ),
+                in: 1.0...4.0,
+                step: 0.05
+            )
+            .frame(maxWidth: 160)
+            .controlSize(.small)
+            Text(String(format: "%.2f×", layer.zoom))
+                .font(.caption.monospacedDigit())
+                .frame(width: 44, alignment: .trailing)
+                .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
+
+            if layer.zoom > 1.001 {
+                Text("Drag video to pan · Scroll to zoom")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button("Reset Zoom") {
+                    model.resetLayerZoom(layer.id)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else {
+                Text("Applies only to the selected segment")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private var scaleBar: some View {

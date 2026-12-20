@@ -18,6 +18,10 @@ struct TimelineLayer: Identifiable, Sendable {
     nonisolated var reversed = false
     /// Per-layer playback speed multiplier (1.0 = normal, 2.0 = 2× faster, 0.5 = slow-mo).
     nonisolated var speed: Double = 1.0
+    /// Per-layer spatial zoom factor inside the output frame (1.0 = no zoom, >1.0 = zoomed in).
+    nonisolated var zoom: CGFloat = 1.0
+    /// Normalized pan center (0…1 in output frame, 0.5/0.5 = centered) used when `zoom > 1`.
+    nonisolated var zoomCenter: CGPoint = CGPoint(x: 0.5, y: 0.5)
 
     nonisolated var sourceDuration: Double { max(0, sourceOut - sourceIn) }
     nonisolated var end: Double { start + sourceDuration / max(0.05, speed) }

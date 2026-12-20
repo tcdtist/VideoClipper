@@ -80,6 +80,29 @@ nonisolated enum EditMath {
         return (scaled, CGSize(width: targetW, height: targetH))
     }
 
+    /// Applies a per-layer spatial zoom centered on `center` (normalized 0…1 within
+    /// `renderSize`) while clamping the pan so zoomed edges never expose black bars.
+    static func applyZoom(
+        _ zoom: CGFloat,
+        center: CGPoint,
+        to transform: CGAffineTransform,
+        renderSize: CGSize
+    ) -> CGAffineTransform {
+        let clampedZoom = max(1.0, zoom)
+        guard clampedZoom > 1.001, renderSize.width > 0, renderSize.height > 0 else {
+            return transform
+        }
+        let halfW = 0.5 / clampedZoom
+        let halfH = 0.5 / clampedZoom
+        let cx = min(max(center.x, halfW), 1.0 - halfW)
+        let cy = min(max(center.y, halfH), 1.0 - halfH)
+        let cropOriginX = (cx - halfW) * renderSize.width
+        let cropOriginY = (cy - halfH) * renderSize.height
+        return transform
+            .concatenating(CGAffineTransform(translationX: -cropOriginX, y: -cropOriginY))
+            .concatenating(CGAffineTransform(scaleX: clampedZoom, y: clampedZoom))
+    }
+
     /// Computes even pixel output dimensions for a given base size, crop, and optional short-edge target.
     static func outputDimensions(
         baseSize: CGSize,

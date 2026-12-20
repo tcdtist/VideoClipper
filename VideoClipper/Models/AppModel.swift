@@ -493,6 +493,7 @@ final class AppModel {
         guard let clip = selectedClip, clip.timelineLayers.count == 1,
               let layer = clip.timelineLayers.first, !layer.reversed,
               abs(layer.speed - 1.0) < 1e-4,
+              abs(layer.zoom - 1.0) < 1e-3,
               abs(layer.start) < 1e-9,
               abs(layer.sourceIn - clip.trimStart) < 1e-9,
               abs(layer.sourceOut - clip.trimEnd) < 1e-9 else { return }
@@ -510,14 +511,15 @@ final class AppModel {
         let source = clip.timelineLayers[index]
         let copy = TimelineLayer(
             sourceIn: source.sourceIn, sourceOut: source.sourceOut,
-            start: source.start, reversed: source.reversed, speed: source.speed)
+            start: source.start, reversed: source.reversed,
+            speed: source.speed, zoom: source.zoom, zoomCenter: source.zoomCenter)
         clip.timelineLayers.insert(copy, at: index + 1)
         selectedLayerID = copy.id
         refreshTimelinePreview()
     }
 
     /// Splits the selected layer at the current playhead into two contiguous segments
-    /// so only one segment can be speed-scaled without affecting the rest.
+    /// so only one segment can be speed-scaled or zoomed without affecting the rest.
     func splitSelectedLayerAtPlayhead() {
         guard activeTool == .timeline, let clip = selectedClip,
               let id = selectedLayerID, let index = layerIndex(id) else { return }
@@ -534,11 +536,50 @@ final class AppModel {
             sourceOut: layer.sourceOut,
             start: currentTime,
             reversed: layer.reversed,
-            speed: layer.speed
+            speed: layer.speed,
+            zoom: layer.zoom,
+            zoomCenter: layer.zoomCenter
         )
         clip.timelineLayers[index] = left
         clip.timelineLayers.insert(right, at: index + 1)
         selectedLayerID = right.id
+        refreshTimelinePreview()
+    }
+
+    /// Sets spatial zoom (frame scale-in) for the selected layer only.
+    func setLayerZoom(_ id: TimelineLayer.ID, zoom requested: CGFloat) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        let clamped = min(max(1.0, requested), 4.0)
+        guard abs(clip.timelineLayers[index].zoom - clamped) > 1e-3 else { return }
+        clip.timelineLayers[index].zoom = clamped
+        if clamped <= 1.001 {
+            clip.timelineLayers[index].zoomCenter = CGPoint(x: 0.5, y: 0.5)
+        }
+        refreshTimelinePreview()
+    }
+
+    /// Sets the normalized center point (0…1) of the selected layer's zoomed frame.
+    func setLayerZoomCenter(_ id: TimelineLayer.ID, center: CGPoint) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        let layer = clip.timelineLayers[index]
+        let z = max(1.0, layer.zoom)
+        let half = 0.5 / z
+        let clamped = CGPoint(
+            x: min(max(center.x, half), 1.0 - half),
+            y: min(max(center.y, half), 1.0 - half)
+        )
+        guard abs(layer.zoomCenter.x - clamped.x) > 1e-4
+                || abs(layer.zoomCenter.y - clamped.y) > 1e-4 else { return }
+        clip.timelineLayers[index].zoomCenter = clamped
+        refreshTimelinePreview()
+    }
+
+    func resetLayerZoom(_ id: TimelineLayer.ID) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        guard clip.timelineLayers[index].zoom > 1.001 else { return }
+        recordUndo()
+        clip.timelineLayers[index].zoom = 1.0
+        clip.timelineLayers[index].zoomCenter = CGPoint(x: 0.5, y: 0.5)
         refreshTimelinePreview()
     }
 
