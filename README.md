@@ -88,7 +88,7 @@ If `ffmpeg` is not installed, Balanced/Compact/HEVC profiles fall back cleanly t
 | `C` | Toggle Crop tool (`Return` apply · `Esc` cancel) |
 | `S` | Toggle Scale tool (`Return` / `Esc` close) |
 | `L` | Toggle Timeline tool (Split, Crop Box, Speed) |
-| `B` | Split selected segment at playhead (inside Timeline) |
+| `X` | Split selected segment at playhead (inside Timeline) |
 | `R` / `⌘R` | Rotate `90°` clockwise |
 | `M` / `⌥M` | Toggle preview mute (export keeps audio unless enabled in Export ▾) |
 | `⌘E` / `⇧⌘E` | Save current frame PNG (default / cropped) |

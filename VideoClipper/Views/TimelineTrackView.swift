@@ -96,13 +96,13 @@ struct TimelineTrackView: View {
                     }
                     .padding(.trailing, 4)
                     .overlay(alignment: .topTrailing) {
-                        ShortcutSuperscript(key: "B")
+                        ShortcutSuperscript(key: "X")
                             .offset(x: 4, y: -5)
                             .allowsHitTesting(false)
                     }
                     .disabled(model.currentTime <= layer.start + model.minLayerLength
                               || model.currentTime >= layer.end - model.minLayerLength)
-                    .help("Split segment at playhead into two independent segments (B)")
+                    .help("Split segment at playhead into two independent segments (X)")
 
                     Button {
                         if let base = model.beginReframeSelectedLayer() {

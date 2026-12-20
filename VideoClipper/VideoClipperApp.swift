@@ -95,7 +95,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("l", modifiers: [])
                 .disabled(model.selectedClip?.isLoaded != true || model.isEditingNote)
             Button("Split Segment at Playhead") { model.splitSelectedLayerAtPlayhead() }
-                .keyboardShortcut("b", modifiers: [])
+                .keyboardShortcut("x", modifiers: [])
                 .disabled(model.selectedClip?.isLoaded != true || model.activeTool != .timeline || model.isEditingNote || model.isFramingSegment)
             Button("Mark Tool") { model.toggleTool(.marker) }
                 .keyboardShortcut("k", modifiers: [])
