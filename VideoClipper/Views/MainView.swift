@@ -311,24 +311,30 @@ private struct ControlsView: View {
                 Button {
                     model.toggleMute()
                 } label: {
-                    Label(clip.isMuted ? "Muted" : "Mute",
-                          systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
-                        .font(.caption)
+                    HStack(spacing: 4) {
+                        Label(clip.isMuted ? "Muted" : "Mute",
+                              systemImage: clip.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                            .font(.caption)
+                        shortcutBadge("M")
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(clip.isMuted ? .orange : nil)
-                .help("Toggle mute & strip audio on export (⌥M)")
+                .help("Toggle mute & strip audio on export (M or ⌥M)")
 
                 Button {
                     model.saveCurrentFramePNG()
                 } label: {
-                    if let feedback = model.lastFrameFeedback, feedback == "Saved PNG" {
-                        Label("Saved", systemImage: "checkmark")
-                            .font(.caption)
-                    } else {
-                        Label("Save PNG", systemImage: "camera")
-                            .font(.caption)
+                    HStack(spacing: 4) {
+                        if let feedback = model.lastFrameFeedback, feedback == "Saved PNG" {
+                            Label("Saved", systemImage: "checkmark")
+                                .font(.caption)
+                        } else {
+                            Label("Save PNG", systemImage: "camera")
+                                .font(.caption)
+                        }
+                        shortcutBadge("⌘E")
                     }
                 }
                 .buttonStyle(.bordered)
@@ -340,8 +346,10 @@ private struct ControlsView: View {
                 Button {
                     model.copyCurrentFramePNG()
                 } label: {
-                    Image(systemName: model.lastFrameFeedback == "Copied PNG" ? "checkmark" : "doc.on.clipboard")
-                        .font(.caption)
+                    HStack(spacing: 4) {
+                        Image(systemName: model.lastFrameFeedback == "Copied PNG" ? "checkmark" : "doc.on.clipboard")
+                            .font(.caption)
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -400,38 +408,38 @@ private struct ControlsView: View {
             }
 
             HStack(spacing: 8) {
-                toolButton("Rotate", systemImage: "rotate.right", isActive: false, hasEdit: clip.isRotated) {
+                toolButton("Rotate", systemImage: "rotate.right", shortcut: "R", isActive: false, hasEdit: clip.isRotated) {
                     model.rotate()
                 }
                 .help("Rotate 90° clockwise (R or ⌘R)")
 
-                toolButton("Trim", systemImage: "scissors", isActive: model.activeTool == .trim, hasEdit: clip.isTrimmed) {
+                toolButton("Trim", systemImage: "scissors", shortcut: "T", isActive: model.activeTool == .trim, hasEdit: clip.isTrimmed) {
                     model.toggleTool(.trim)
                 }
                 .help("Trim — drag handles, or I/O at the playhead (T)")
 
-                toolButton("Crop", systemImage: "crop", isActive: model.activeTool == .crop, hasEdit: clip.isCropped) {
+                toolButton("Crop", systemImage: "crop", shortcut: "C", isActive: model.activeTool == .crop, hasEdit: clip.isCropped) {
                     model.toggleTool(.crop)
                 }
                 .help("Crop — drag the frame, resize corners, lock or save ratios (C)")
 
-                toolButton("Scale", systemImage: "arrow.up.left.and.arrow.down.right",
+                toolButton("Scale", systemImage: "arrow.up.left.and.arrow.down.right", shortcut: "S",
                            isActive: model.activeTool == .scale,
                            hasEdit: model.settings.exportScale != .original) {
                     model.toggleTool(.scale)
                 }
                 .help("Output resolution scale — Original / 1080p / 2K / 4K (S)")
 
-                toolButton("Timeline", systemImage: "rectangle.stack",
+                toolButton("Timeline", systemImage: "rectangle.stack", shortcut: "L",
                            isActive: model.activeTool == .timeline,
                            hasEdit: clip.hasActiveTimeline, dotColor: .cyan) {
                     model.toggleTool(.timeline)
                 }
                 .disabled(!clip.isLoaded)
-                .help("Timeline — split, speed-scale a segment, reverse, and stack layers")
+                .help("Timeline — split, Crop Box zoom, speed-scale, and stack layers (L)")
 
                 if model.settings.showAdvancedTools {
-                    toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
+                    toolButton("Mark", systemImage: "bookmark", shortcut: "K", isActive: model.activeTool == .marker,
                                hasEdit: !clip.markers.isEmpty, dotColor: .cyan) {
                         model.toggleTool(.marker)
                     }
@@ -776,23 +784,41 @@ private struct ControlsView: View {
         .help(help)
     }
 
+    private func shortcutBadge(_ key: String) -> some View {
+        Text(key)
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(Color.primary.opacity(0.14))
+            )
+    }
+
     private func toolButton(
         _ title: String,
         systemImage: String,
+        shortcut: String? = nil,
         isActive: Bool,
         hasEdit: Bool,
         dotColor: Color = .yellow,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .overlay(alignment: .topTrailing) {
-                    if hasEdit {
-                        Circle().fill(dotColor)
-                            .frame(width: 6, height: 6)
-                            .offset(x: 8, y: -4)
-                    }
+            HStack(spacing: 5) {
+                Label(title, systemImage: systemImage)
+                if let shortcut {
+                    shortcutBadge(shortcut)
                 }
+            }
+            .overlay(alignment: .topTrailing) {
+                if hasEdit {
+                    Circle().fill(dotColor)
+                        .frame(width: 6, height: 6)
+                        .offset(x: 6, y: -4)
+                }
+            }
         }
         .buttonStyle(.bordered)
         .tint(isActive ? Color.accentColor : nil)

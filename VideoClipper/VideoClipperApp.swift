@@ -89,6 +89,12 @@ struct AppCommands: Commands {
             Button("Scale Tool") { model.toggleTool(.scale) }
                 .keyboardShortcut("s", modifiers: [])
                 .disabled(model.selectedClip == nil || model.isEditingNote)
+            Button("Timeline Tool") { model.toggleTool(.timeline) }
+                .keyboardShortcut("l", modifiers: [])
+                .disabled(model.selectedClip?.isLoaded != true || model.isEditingNote)
+            Button("Mark Tool") { model.toggleTool(.marker) }
+                .keyboardShortcut("k", modifiers: [])
+                .disabled(model.selectedClip?.isLoaded != true || !model.settings.showAdvancedTools || model.isEditingNote)
             Button(model.selectedClip?.isMuted == true ? "Unmute Audio" : "Mute Audio") { model.toggleMute() }
                 .keyboardShortcut("m", modifiers: .option)
                 .disabled(model.selectedClip == nil)

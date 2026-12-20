@@ -105,7 +105,10 @@ final class Clip: Identifiable {
     var trimStart: Double = 0
     var trimEnd: Double = 0
     var rotationSteps = 0
-    var isMuted = false
+    /// Default muted on load so opening a video never startles with loud audio.
+    var isMuted = true
+    /// Tracks whether the user explicitly changed mute so merely opening a clip doesn't mark it dirty.
+    var muteExplicitlyChanged = false
     /// Normalized (0…1, top-left origin) in the displayed, post-rotation video.
     var cropRect = EditMath.identityCrop
     var cropAspect: CropAspect = .original
@@ -178,7 +181,7 @@ final class Clip: Identifiable {
     var isCropped: Bool { !EditMath.isIdentityCrop(cropRect) }
     var isRotated: Bool { rotationQuarters != 0 }
     var hasActiveTimeline: Bool { !timelineLayers.isEmpty }
-    var hasEdits: Bool { isTrimmed || isCropped || isRotated || isMuted || hasActiveTimeline }
+    var hasEdits: Bool { isTrimmed || isCropped || isRotated || muteExplicitlyChanged || hasActiveTimeline }
 
     /// Loads duration, orientation-resolved aspect, and a filmstrip poster frame.
     /// Falls back to a cached local ffmpeg H.264/AAC proxy when AVFoundation cannot

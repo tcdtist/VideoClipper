@@ -89,6 +89,7 @@ final class AppModel {
     var selectedClip: Clip? { clips.first { $0.id == selectedClipID } }
 
     init() {
+        player.isMuted = true
         let interval = CMTime(value: 1, timescale: 30)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
@@ -276,6 +277,7 @@ final class AppModel {
         guard let clip = selectedClip else { return }
         recordUndo()
         clip.isMuted.toggle()
+        clip.muteExplicitlyChanged = true
         player.isMuted = clip.isMuted
     }
 
