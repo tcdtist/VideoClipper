@@ -337,7 +337,7 @@ private struct ControlsView: View {
                         .offset(x: 4, y: -5)
                         .allowsHitTesting(false)
                 }
-                .help("Toggle mute & strip audio on export (M or ⌥M)")
+                .help("Preview sound only (M or ⌥M). Videos open muted by default — audio is ALWAYS kept on export unless you enable Export ▾ → Remove Audio on Export.")
 
                 Button {
                     model.saveCurrentFramePNG()
@@ -473,6 +473,13 @@ private struct ControlsView: View {
                     Button("Export As… (⇧⌘S)") {
                         model.exportSelected(chooseDestination: true)
                     }
+                    Toggle(
+                        "Remove Audio on Export",
+                        isOn: Binding(
+                            get: { clip.removeAudioOnExport },
+                            set: { _ in model.toggleRemoveAudioOnExport() }
+                        )
+                    )
                     Divider()
                     Button("Overwrite Original…", role: .destructive) {
                         model.requestOverwriteOriginal()
@@ -500,11 +507,20 @@ private struct ControlsView: View {
                     model.exportSelected()
                 }
                 .fixedSize()
+                .overlay(alignment: .topLeading) {
+                    if clip.removeAudioOnExport {
+                        Circle().fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                            .offset(x: -2, y: -2)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .disabled(!model.canExport(clip) || clip.exportState.isExporting)
                 .help(
-                    clip.workingOutputURL.map {
+                    (clip.removeAudioOnExport ? "Audio will be removed on export. " : "")
+                    + (clip.workingOutputURL.map {
                         "Update working copy \($0.lastPathComponent) (⌘S). Open menu for Export As… or Overwrite Original…"
-                    } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…"
+                    } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…")
                 )
             }
         }

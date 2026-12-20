@@ -34,7 +34,7 @@ Forked from [tolkokolom/VideoClipper](https://github.com/tolkokolom/VideoClipper
 - **Output Scale (`S`)** — separate scale bar targeting `Original`, `1080p`, `2K (1440)`, or `4K (2160)`. When opened from `Original`, automatically suggests one tier above the current resolution (`<1080 → 1080p`, `<1440 → 2K`). Locked preset ratios snap exactly (e.g., `9:19` at `1080p` → `1080×2280`, at `2K` → `1440×3040`, at `4K` → `2160×4560`). Uses native AVFoundation bicubic scaling (fast, exact dimensions, not AI super-resolution).
 - **Trim (`T`)** — drag handles or press `I` / `O` with sub-second precision (`0.03s` minimum span, `5ms` edit detection) and deterministic frame stepping (`←` / `→`). Preserves fractional NTSC frame rates (`23.976`, `29.97`, `59.94`).
 - **Rotate (`R` / `⌘R`)** — `90°` clockwise with a lossless passthrough `.mov` fast-path when rotation/mute is the only edit.
-- **Mute / Strip Audio (`M` / `⌥M`)** — muted by default on open so videos never startle you; press `M` to unmute/mute preview, and export removes audio when muted.
+- **Preview Mute (`M` / `⌥M`)** — preview playback starts muted by default so videos never startle you; exported videos **always keep their original audio** unless you explicitly enable **Export ▾ → Remove Audio on Export**.
 - **Full-Resolution PNG Capture (`⌘E`)** — saves lossless PNG frames at native resolution (optional crop toggle via `⇧⌘E`) or copies to clipboard (`⌥⌘C`). Configure naming mode (`Video name + time`, `Date + time`, `Video name + date`, `Prefix + number`) and destination folder in `⚙`.
 - **Working-Copy Export (`⌘S`)** — asks once for folder, naming mode, and quality profile, then remembers your settings. Subsequent `⌘S` clicks update that working copy without creating `-2` / `-3` duplicates.
 - **Automatic Proxy Fallback** — non-native formats/codecs (e.g., `.webm`, AV1, VP9, `.mkv`) transparently convert to a cached H.264/AAC proxy using local `ffmpeg` if installed.
@@ -90,7 +90,7 @@ If `ffmpeg` is not installed, Balanced/Compact/HEVC profiles fall back cleanly t
 | `L` | Toggle Timeline tool (Split, Crop Box, Speed) |
 | `B` | Split selected segment at playhead (inside Timeline) |
 | `R` / `⌘R` | Rotate `90°` clockwise |
-| `M` / `⌥M` | Toggle mute (strip audio on export) |
+| `M` / `⌥M` | Toggle preview mute (export keeps audio unless enabled in Export ▾) |
 | `⌘E` / `⇧⌘E` | Save current frame PNG (default / cropped) |
 | `⌥⌘C` | Copy current frame PNG to clipboard |
 | `⌘S` / `⇧⌘S` | Export or update working copy · Export As… |

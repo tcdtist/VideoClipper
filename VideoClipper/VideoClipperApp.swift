@@ -100,11 +100,11 @@ struct AppCommands: Commands {
             Button("Mark Tool") { model.toggleTool(.marker) }
                 .keyboardShortcut("k", modifiers: [])
                 .disabled(model.selectedClip?.isLoaded != true || !model.settings.showAdvancedTools || model.isEditingNote)
-            Button(model.selectedClip?.isMuted == true ? "Unmute Audio" : "Mute Audio") { model.toggleMute() }
+            Button(model.selectedClip?.isMuted == true ? "Unmute Preview" : "Mute Preview") { model.toggleMute() }
                 .keyboardShortcut("m", modifiers: .option)
                 .disabled(model.selectedClip == nil)
             if !model.settings.showAdvancedTools {
-                Button(model.selectedClip?.isMuted == true ? "Unmute Audio (Quick Key)" : "Mute Audio (Quick Key)") { model.toggleMute() }
+                Button(model.selectedClip?.isMuted == true ? "Unmute Preview (Quick Key)" : "Mute Preview (Quick Key)") { model.toggleMute() }
                     .keyboardShortcut("m", modifiers: [])
                     .disabled(model.selectedClip == nil || model.isEditingNote)
             }

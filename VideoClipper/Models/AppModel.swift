@@ -280,10 +280,14 @@ final class AppModel {
 
     func toggleMute() {
         guard let clip = selectedClip else { return }
-        recordUndo()
         clip.isMuted.toggle()
-        clip.muteExplicitlyChanged = true
         player.isMuted = clip.isMuted
+    }
+
+    func toggleRemoveAudioOnExport() {
+        guard let clip = selectedClip else { return }
+        recordUndo()
+        clip.removeAudioOnExport.toggle()
     }
 
     // MARK: - Undo history
@@ -1229,7 +1233,7 @@ final class AppModel {
         let crop = clip.isCropped ? clip.cropRect : nil
         let lockedAspect = clip.isCropped ? clip.cropAspect.ratio : nil
         let quarters = clip.rotationQuarters
-        let muteAudio = clip.isMuted
+        let muteAudio = clip.removeAudioOnExport
         let outputShortEdge = settings.exportScale.shortEdge
         let quality = settings.exportQuality
         Task {
@@ -1281,12 +1285,14 @@ final class AppModel {
         let quarters = clip.rotationQuarters
         let crop = clip.isCropped ? clip.cropRect : nil
         let range = workAreaEnabled ? Self.layerSpan(of: clip) : nil
+        let muteAudio = clip.removeAudioOnExport
         let quality = settings.exportQuality
         Task {
             do {
                 let temp = try await TimelineComposer.export(
                     layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
-                    rotationQuarters: quarters, cropRect: crop, range: range, quality: quality)
+                    rotationQuarters: quarters, cropRect: crop, range: range,
+                    muteAudio: muteAudio, quality: quality)
                 if overwriteOriginal {
                     try await self.finishOverwriteOriginal(clip, temp: temp)
                     return

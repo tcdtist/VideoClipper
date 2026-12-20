@@ -61,7 +61,8 @@ nonisolated enum TimelineComposer {
         sourceURL: URL,
         reversedURL: URL?,
         rotationQuarters: Int,
-        cropRect: CGRect?
+        cropRect: CGRect?,
+        includeAudio: Bool = true
     ) async throws -> (AVMutableComposition, AVMutableVideoComposition) {
         let sourceAsset = AVURLAsset(url: sourceURL)
         guard let sourceTrack = try await sourceAsset.loadTracks(withMediaType: .video).first else {
@@ -121,8 +122,41 @@ nonisolated enum TimelineComposer {
             compositionTracks.append(track)
         }
 
+        let timelineRegions = regions(layers: layers)
+        if includeAudio,
+           let sourceAudio = try? await sourceAsset.loadTracks(withMediaType: .audio).first,
+           let audioTrack = composition.addMutableTrack(
+               withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let sourceDuration = ((try? await sourceAsset.load(.duration)) ?? .zero).seconds
+            for region in timelineRegions {
+                guard let top = region.topLayerIndex else { continue }
+                let layer = layers[top]
+                guard !layer.reversed else { continue }
+                let speed = max(0.05, layer.speed)
+                let srcStart = max(0, layer.sourceIn + (region.start - layer.start) * speed)
+                let srcEnd = min(sourceDuration, layer.sourceIn + (region.end - layer.start) * speed)
+                guard srcEnd - srcStart > 0.005 else { continue }
+                let srcRange = CMTimeRange(
+                    start: CMTime(seconds: srcStart, preferredTimescale: 600),
+                    end: CMTime(seconds: srcEnd, preferredTimescale: 600)
+                )
+                let insertAt = CMTime(seconds: region.start, preferredTimescale: 600)
+                if (try? audioTrack.insertTimeRange(srcRange, of: sourceAudio, at: insertAt)) != nil,
+                   abs(speed - 1.0) > 1e-4 {
+                    let targetDuration = CMTime(
+                        seconds: max(0.005, region.end - region.start),
+                        preferredTimescale: 600
+                    )
+                    audioTrack.scaleTimeRange(
+                        CMTimeRange(start: insertAt, duration: srcRange.duration),
+                        toDuration: targetDuration
+                    )
+                }
+            }
+        }
+
         var instructions: [AVMutableVideoCompositionInstruction] = []
-        for region in regions(layers: layers) {
+        for region in timelineRegions {
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(
                 start: CMTime(seconds: region.start, preferredTimescale: 600),
@@ -180,7 +214,7 @@ nonisolated enum TimelineComposer {
         return (composition, videoComposition)
     }
 
-    /// Exports the composed timeline to a temp .mp4 (silent, edits applied).
+    /// Exports the composed timeline to a temp .mp4 (audio preserved unless `muteAudio` is true).
     /// `range` limits the export to a master-timeline window (the work area);
     /// nil exports the whole composition.
     static func export(
@@ -190,11 +224,13 @@ nonisolated enum TimelineComposer {
         rotationQuarters: Int,
         cropRect: CGRect?,
         range: (start: Double, end: Double)? = nil,
+        muteAudio: Bool = false,
         quality: ExportQuality = .h264Highest
     ) async throws -> URL {
         let (composition, videoComposition) = try await makeComposition(
             layers: layers, sourceURL: sourceURL, reversedURL: reversedURL,
-            rotationQuarters: rotationQuarters, cropRect: cropRect)
+            rotationQuarters: rotationQuarters, cropRect: cropRect,
+            includeAudio: !muteAudio)
         let nativePreset: String = switch quality {
         case .h264Compact:
             MediaProxy.findFFmpeg() == nil ? AVAssetExportPresetMediumQuality : AVAssetExportPresetHighestQuality
@@ -218,7 +254,7 @@ nonisolated enum TimelineComposer {
         try? FileManager.default.removeItem(at: output)
         try await session.export(to: output, as: .mp4)
         if let compressed = try await MediaProxy.compressMP4(
-            inputURL: output, quality: quality, muteAudio: true) {
+            inputURL: output, quality: quality, muteAudio: muteAudio) {
             try? FileManager.default.removeItem(at: output)
             return compressed
         }

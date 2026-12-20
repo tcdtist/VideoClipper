@@ -71,7 +71,7 @@ struct EditSnapshot {
     var trimStart: Double
     var trimEnd: Double
     var rotationSteps: Int
-    var isMuted: Bool
+    var removeAudioOnExport: Bool
     var cropRect: CGRect
     var cropAspect: CropAspect
     var markers: [FrameMarker]
@@ -105,10 +105,11 @@ final class Clip: Identifiable {
     var trimStart: Double = 0
     var trimEnd: Double = 0
     var rotationSteps = 0
-    /// Default muted on load so opening a video never startles with loud audio.
+    /// Preview monitoring mute only — always muted on open so videos never startle you.
+    /// Does NOT strip audio from exported video.
     var isMuted = true
-    /// Tracks whether the user explicitly changed mute so merely opening a clip doesn't mark it dirty.
-    var muteExplicitlyChanged = false
+    /// Explicit export edit: when true, exported video strips all audio tracks.
+    var removeAudioOnExport = false
     /// Normalized (0…1, top-left origin) in the displayed, post-rotation video.
     var cropRect = EditMath.identityCrop
     var cropAspect: CropAspect = .original
@@ -134,7 +135,7 @@ final class Clip: Identifiable {
     func editSnapshot() -> EditSnapshot {
         EditSnapshot(
             trimStart: trimStart, trimEnd: trimEnd, rotationSteps: rotationSteps,
-            isMuted: isMuted,
+            removeAudioOnExport: removeAudioOnExport,
             cropRect: cropRect, cropAspect: cropAspect,
             markers: markers, timelineLayers: timelineLayers)
     }
@@ -143,7 +144,7 @@ final class Clip: Identifiable {
         trimStart = snapshot.trimStart
         trimEnd = snapshot.trimEnd
         rotationSteps = snapshot.rotationSteps
-        isMuted = snapshot.isMuted
+        removeAudioOnExport = snapshot.removeAudioOnExport
         cropRect = snapshot.cropRect
         cropAspect = snapshot.cropAspect
         markers = snapshot.markers
@@ -177,7 +178,7 @@ final class Clip: Identifiable {
         trimStart = 0
         trimEnd = 0
         rotationSteps = 0
-        muteExplicitlyChanged = false
+        removeAudioOnExport = false
         cropRect = EditMath.identityCrop
         cropAspect = .original
         markers = []
@@ -207,7 +208,7 @@ final class Clip: Identifiable {
     var isCropped: Bool { !EditMath.isIdentityCrop(cropRect) }
     var isRotated: Bool { rotationQuarters != 0 }
     var hasActiveTimeline: Bool { !timelineLayers.isEmpty }
-    var hasEdits: Bool { isTrimmed || isCropped || isRotated || muteExplicitlyChanged || hasActiveTimeline }
+    var hasEdits: Bool { isTrimmed || isCropped || isRotated || removeAudioOnExport || hasActiveTimeline }
 
     /// Loads duration, orientation-resolved aspect, and a filmstrip poster frame.
     /// Falls back to a cached local ffmpeg H.264/AAC proxy when AVFoundation cannot
