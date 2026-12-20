@@ -45,20 +45,26 @@ nonisolated enum ClipEditExporter {
             throw ClipEditError.noVideoTrack
         }
 
-        // Lossless fast-path: when the ONLY edits are rotation and/or stripping audio
-        // (no trim, no crop, no resize), remux via passthrough without re-encoding.
+        // Lossless fast-path: when there is NO crop and NO scale (only trim, rotation,
+        // and/or stripping audio), remux via passthrough without re-encoding (0% CPU fan,
+        // exact frame bounds via MP4 edit list).
         let quarters = ((rotationQuarters % 4) + 4) % 4
         let hasCrop = (cropRect.map { !EditMath.isIdentityCrop($0) } ?? false)
         let hasScale = (outputShortEdge ?? 0) > 0
         let assetDuration = (try? await asset.load(.duration)) ?? .zero
-        let coversFullClip = timeRange.start.seconds <= 0.005
-            && timeRange.duration.seconds >= assetDuration.seconds - 0.005
+        let fullAssetRange = CMTimeRange(start: .zero, duration: assetDuration)
+        let safeTrimRange = CMTimeRangeGetIntersection(timeRange, otherRange: fullAssetRange)
+        let coversFullClip = safeTrimRange.start.seconds <= 0.005
+            && safeTrimRange.duration.seconds >= assetDuration.seconds - 0.005
 
-        if (quarters != 0 || muteAudio), !hasCrop, !hasScale, coversFullClip {
+        if (quarters != 0 || muteAudio || !coversFullClip), !hasCrop, !hasScale {
             do {
                 let url = try await exportLossless(
-                    sourceURL: sourceURL, rotationQuarters: quarters, muteAudio: muteAudio)
-                AppLog.export.info("export: lossless fast-path succeeded (quarters=\(quarters, privacy: .public), mute=\(muteAudio, privacy: .public))")
+                    sourceURL: sourceURL,
+                    timeRange: coversFullClip ? nil : safeTrimRange,
+                    rotationQuarters: quarters,
+                    muteAudio: muteAudio)
+                AppLog.export.info("export: lossless fast-path succeeded (trim=\(!coversFullClip, privacy: .public), quarters=\(quarters, privacy: .public), mute=\(muteAudio, privacy: .public))")
                 return url
             } catch {
                 // Passthrough can fail for unusual codecs/containers — fall through to
@@ -128,9 +134,13 @@ nonisolated enum ClipEditExporter {
         return outputURL
     }
 
-    /// Lossless pure-rotation and/or mute-only export via passthrough remuxing.
+    /// Lossless trim, rotation, and/or audio-strip export via passthrough remuxing.
+    /// Keeps the full source range in the composition and applies `timeRange` on the
+    /// export session so MP4 edit lists (`elst`) hide preroll keyframes cleanly with
+    /// zero video re-encoding.
     private static func exportLossless(
         sourceURL: URL,
+        timeRange: CMTimeRange?,
         rotationQuarters quarters: Int,
         muteAudio: Bool
     ) async throws -> URL {
@@ -167,6 +177,9 @@ nonisolated enum ClipEditExporter {
 
         guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw ClipEditError.cannotCreateExportSession
+        }
+        if let timeRange {
+            exportSession.timeRange = timeRange
         }
         let ext = ["mp4", "m4v"].contains(sourceURL.pathExtension.lowercased()) ? "mp4" : "mov"
         let fileType: AVFileType = ext == "mp4" ? .mp4 : .mov

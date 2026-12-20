@@ -397,6 +397,10 @@ private struct ControlsView: View {
                 scaleBar
             }
 
+            if model.activeTool == .trim {
+                trimQuickBar
+            }
+
             if model.activeTool == .timeline {
                 TimelineTrackView(model: model, clip: clip, segmentDraftCrop: $segmentDraftCrop)
             } else {
@@ -517,7 +521,8 @@ private struct ControlsView: View {
                 }
                 .disabled(!model.canExport(clip) || clip.exportState.isExporting)
                 .help(
-                    (clip.removeAudioOnExport ? "Audio will be removed on export. " : "")
+                    (model.isLosslessExport(clip) ? "⚡ Instant lossless copy (no re-encode). " : "Re-encodes video (crop/scale/timeline active). ")
+                    + (clip.removeAudioOnExport ? "Audio will be removed on export. " : "")
                     + (clip.workingOutputURL.map {
                         "Update working copy \($0.lastPathComponent) (⌘S). Open menu for Export As… or Overwrite Original…"
                     } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…")
@@ -533,6 +538,52 @@ private struct ControlsView: View {
     /// reads `0:00 / trimmedDuration` regardless of where the scrub seeks the player.
     private var playheadDisplayTime: Double {
         min(max(model.currentTime - clip.trimStart, 0), clip.trimmedDuration)
+    }
+
+    private var trimQuickBar: some View {
+        let lossless = model.isLosslessExport(clip)
+        return HStack(spacing: 8) {
+            Text("Drop Intro:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach([1.0, 3.0, 5.0], id: \.self) { secs in
+                Button("-\(Int(secs))s") {
+                    model.dropIntro(seconds: secs)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(clip.trimEnd - clip.trimStart <= model.minTrim + secs)
+                .help("Cut \(Int(secs))s off the start of the video")
+            }
+
+            if clip.isTrimmed {
+                Button("Reset") {
+                    model.recordUndo()
+                    clip.trimStart = 0
+                    clip.trimEnd = clip.duration
+                    model.seek(to: 0)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if lossless {
+                Label("Lossless · No Re-encode", systemImage: "bolt.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+                    .help("Exports in <1s via stream copy without spinning the CPU fan (crop/scale are Original)")
+            } else {
+                Label("Re-encodes (crop/scale active)", systemImage: "flame")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("Reset Crop and set Scale to Original to trim instantly without re-encoding")
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private var scaleBar: some View {

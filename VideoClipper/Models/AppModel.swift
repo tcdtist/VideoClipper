@@ -1071,8 +1071,24 @@ final class AppModel {
         }
     }
 
+    /// Advances `trimStart` forward by `seconds` (e.g. drop a 3s or 5s intro)
+    /// and seeks the playhead to the new in-point so the first kept frame is visible.
+    func dropIntro(seconds: Double) {
+        guard let clip = selectedClip, clip.isLoaded, seconds > 0 else { return }
+        let next = min(clip.trimStart + seconds, max(clip.trimStart, clip.trimEnd - minTrim))
+        guard next > clip.trimStart + 1e-4 else { return }
+        recordUndo()
+        clip.trimStart = next
+        seek(to: next)
+    }
+
     func canExport(_ clip: Clip) -> Bool {
         clip.hasEdits || settings.exportScale != .original
+    }
+
+    /// True when export takes the instant lossless passthrough path (zero re-encode).
+    func isLosslessExport(_ clip: Clip) -> Bool {
+        !clip.hasActiveTimeline && !clip.isCropped && settings.exportScale == .original
     }
 
     func canOverwriteOriginal(_ clip: Clip) -> Bool {
