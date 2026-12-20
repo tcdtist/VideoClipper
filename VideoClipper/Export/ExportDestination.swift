@@ -2,39 +2,121 @@
 //  ExportDestination.swift
 //  VideoClipper
 //
-//  Default export naming: the edit lands beside the source file as
-//  "<base>-edit.<ext>", auto-incrementing to "-edit-2", "-edit-3", … so an
-//  existing export (or the original) is never overwritten.
+//  Export naming & safe atomic placement. Never overwrites the original source
+//  file; supports updating an existing working copy cleanly on repeated Cmd+S.
 //
 
 import Foundation
 
 nonisolated enum ExportDestination {
-    /// First free "<base>-edit[-N].<ext>" URL beside `source`. `ext` comes from the exported
-    /// temp file (mp4 for re-encodes, mov for lossless passthrough). `fileExists` is injectable
-    /// for tests.
+    struct NamingOptions: Sendable {
+        var mode: VideoNamingMode
+        var customPrefix: String
+        var directory: URL?
+    }
+
+    /// First free URL beside `source` (or in `options.directory`), formatted by `options.mode`.
     static func nextAvailable(
         besides source: URL,
         ext: String,
+        options: NamingOptions? = nil,
+        now: Date = Date(),
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> URL {
-        let base = source.deletingPathExtension().lastPathComponent
-        let folder = source.deletingLastPathComponent()
+        let base = sanitize(source.deletingPathExtension().lastPathComponent)
+        let folder = options?.directory ?? source.deletingLastPathComponent()
+        let mode = options?.mode ?? .videoEdit
+        let prefixRaw = (options?.customPrefix ?? "clip").trimmingCharacters(in: .whitespacesAndNewlines)
+        let safePrefix = sanitize(prefixRaw.isEmpty ? "clip" : prefixRaw)
+
+        let stem: String
+        switch mode {
+        case .videoEdit:
+            stem = "\(base)-edit"
+        case .timestamp:
+            stem = dateStamp(now)
+        case .videoTimestamp:
+            stem = "\(base)_\(dateStamp(now))"
+        case .customPrefix:
+            for index in 1...99_999 {
+                let candidate = folder.appendingPathComponent(String(format: "%@_%03d.%@", safePrefix, index, ext))
+                if !fileExists(candidate) { return candidate }
+            }
+            return folder.appendingPathComponent("\(safePrefix)_\(UUID().uuidString).\(ext)")
+        }
+
         for attempt in 1...10_000 {
-            let name = attempt == 1 ? "\(base)-edit.\(ext)" : "\(base)-edit-\(attempt).\(ext)"
+            let name = attempt == 1 ? "\(stem).\(ext)" : "\(stem)-\(attempt).\(ext)"
             let candidate = folder.appendingPathComponent(name)
             if !fileExists(candidate) { return candidate }
         }
-        return folder.appendingPathComponent("\(base)-edit-\(UUID().uuidString).\(ext)")
+        return folder.appendingPathComponent("\(stem)-\(UUID().uuidString).\(ext)")
     }
 
-    /// Moves the exported temp file into place; falls back to copy+delete across volumes.
-    static func place(_ tempURL: URL, at destination: URL) throws {
-        do {
-            try FileManager.default.moveItem(at: tempURL, to: destination)
-        } catch {
-            try FileManager.default.copyItem(at: tempURL, to: destination)
-            try? FileManager.default.removeItem(at: tempURL)
+    static func previewFilename(
+        referenceURL: URL?,
+        ext: String = "mp4",
+        mode: VideoNamingMode,
+        customPrefix: String,
+        now: Date = Date()
+    ) -> String {
+        let base = sanitize(referenceURL?.deletingPathExtension().lastPathComponent ?? "video")
+        let prefixRaw = customPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safePrefix = sanitize(prefixRaw.isEmpty ? "clip" : prefixRaw)
+        switch mode {
+        case .videoEdit:
+            return "\(base)-edit.\(ext)"
+        case .timestamp:
+            return "\(dateStamp(now)).\(ext)"
+        case .videoTimestamp:
+            return "\(base)_\(dateStamp(now)).\(ext)"
+        case .customPrefix:
+            return "\(safePrefix)_001.\(ext)"
         }
+    }
+
+    /// Safely writes `tempURL` to `destination` (atomically replacing an existing
+    /// working copy when `allowOverwrite` is true). Refuses to overwrite `protectURL`.
+    static func place(
+        _ tempURL: URL,
+        at destination: URL,
+        protecting protectURL: URL? = nil,
+        allowOverwrite: Bool = false
+    ) throws {
+        if let protectURL,
+           destination.standardizedFileURL == protectURL.standardizedFileURL {
+            throw NSError(
+                domain: "VideoClipper.ExportDestination",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite the original source video."]
+            )
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        if fm.fileExists(atPath: destination.path) && allowOverwrite {
+            if (try? fm.replaceItemAt(destination, withItemAt: tempURL)) != nil {
+                return
+            }
+            try? fm.removeItem(at: destination)
+        }
+        do {
+            try fm.moveItem(at: tempURL, to: destination)
+        } catch {
+            try fm.copyItem(at: tempURL, to: destination)
+            try? fm.removeItem(at: tempURL)
+        }
+    }
+
+    private static func dateStamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        return formatter.string(from: date)
+    }
+
+    private static func sanitize(_ input: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        return input.components(separatedBy: forbidden).joined(separator: "_")
     }
 }

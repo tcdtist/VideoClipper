@@ -57,6 +57,9 @@ struct MainView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .sheet(isPresented: Bindable(model).showFirstExportSheet) {
+            FirstExportSheet(model: model, clip: model.selectedClip)
+        }
     }
 
     private var canvas: some View {
@@ -414,13 +417,17 @@ private struct ControlsView: View {
                         }
                     }
                 } label: {
-                    Text("Export")
+                    Text(clip.workingOutputURL != nil ? "Update Copy" : "Export")
                 } primaryAction: {
                     model.exportSelected()
                 }
                 .fixedSize()
                 .disabled(!model.canExport(clip) || clip.exportState.isExporting)
-                .help("Export beside the original (⌘S); Export As… (⇧⌘S)")
+                .help(
+                    clip.workingOutputURL.map {
+                        "Overwrite working copy \($0.lastPathComponent) (⌘S); original stays untouched. Export As… (⇧⌘S)"
+                    } ?? "Export a working copy (⌘S); Export As… (⇧⌘S)"
+                )
             }
         }
         .padding(.horizontal, 14)
@@ -743,6 +750,57 @@ private struct CaptureSettingsPopover: View {
 
             Divider()
 
+            Text("Video Export Copy")
+                .font(.headline)
+
+            Picker("File name", selection: $settings.videoNamingMode) {
+                ForEach(VideoNamingMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
+            if settings.videoNamingMode == .customPrefix {
+                TextField("Prefix", text: $settings.videoCustomPrefix)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($prefixFocused)
+                    .onChange(of: prefixFocused) {
+                        model.isEditingNote = prefixFocused
+                    }
+                    .onDisappear {
+                        if prefixFocused { model.isEditingNote = false }
+                    }
+            }
+
+            Text("Example: \(ExportDestination.previewFilename(referenceURL: clip.url, mode: settings.videoNamingMode, customPrefix: settings.videoCustomPrefix))")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Save folder")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(settings.videoSaveDirectoryURL?.lastPathComponent ?? "Beside original video")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Choose…") { model.chooseVideoSaveDirectory() }
+                        .controlSize(.small)
+                    if settings.videoSaveDirectoryURL != nil {
+                        Button("Reset") { settings.videoSaveDirectoryPath = nil }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            Toggle("Remember choice (don't ask on first export)", isOn: $settings.exportSettingsConfirmed)
+                .font(.callout)
+
+            Divider()
+
             Toggle("Show Advanced Tools (Mark / Timeline)", isOn: $settings.showAdvancedTools)
                 .font(.callout)
                 .onChange(of: settings.showAdvancedTools) { _, enabled in
@@ -752,6 +810,86 @@ private struct CaptureSettingsPopover: View {
                 }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 340)
+    }
+}
+
+private struct FirstExportSheet: View {
+    let model: AppModel
+    let clip: Clip?
+    @State private var remember = true
+    @FocusState private var prefixFocused: Bool
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Save Working Copy")
+                .font(.title3.weight(.semibold))
+
+            Text("The original video is never overwritten. Future edits saved with ⌘S update this copy automatically.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Picker("File name", selection: $settings.videoNamingMode) {
+                ForEach(VideoNamingMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
+            if settings.videoNamingMode == .customPrefix {
+                TextField("Prefix", text: $settings.videoCustomPrefix)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($prefixFocused)
+                    .onChange(of: prefixFocused) {
+                        model.isEditingNote = prefixFocused
+                    }
+                    .onDisappear {
+                        if prefixFocused { model.isEditingNote = false }
+                    }
+            }
+
+            Text("Example: \(ExportDestination.previewFilename(referenceURL: clip?.url, mode: settings.videoNamingMode, customPrefix: settings.videoCustomPrefix))")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Save folder")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 8) {
+                    Text(settings.videoSaveDirectoryURL?.path ?? "Beside original video")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Choose…") { model.chooseVideoSaveDirectory() }
+                        .controlSize(.small)
+                    if settings.videoSaveDirectoryURL != nil {
+                        Button("Reset") { settings.videoSaveDirectoryPath = nil }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            Toggle("Remember this folder & naming (don't ask again)", isOn: $remember)
+                .font(.callout)
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    model.cancelFirstExport()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Save & Export") {
+                    model.confirmFirstExportAndRun(remember: remember)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
     }
 }

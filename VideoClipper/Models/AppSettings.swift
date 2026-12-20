@@ -27,6 +27,24 @@ enum FrameNamingMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum VideoNamingMode: String, CaseIterable, Identifiable, Codable {
+    case videoTimestamp
+    case timestamp
+    case videoEdit
+    case customPrefix
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .videoTimestamp: "Video name + date"
+        case .timestamp: "Date + time"
+        case .videoEdit: "Video name + -edit"
+        case .customPrefix: "Prefix + number"
+        }
+    }
+}
+
 /// Target export resolution scale based on the output's short edge (keeps aspect exact,
 /// never stretches). Uses AVFoundation bicubic scaling — fast & native, not AI super-res.
 enum ExportScale: String, CaseIterable, Identifiable, Codable {
@@ -63,6 +81,10 @@ final class AppSettings {
         static let savedCustomRatios = "vc.savedCustomRatios"
         static let showAdvancedTools = "vc.showAdvancedTools"
         static let exportScale = "vc.exportScale"
+        static let videoNamingMode = "vc.videoNamingMode"
+        static let videoCustomPrefix = "vc.videoCustomPrefix"
+        static let videoSaveDirPath = "vc.videoSaveDirectoryPath"
+        static let exportSettingsConfirmed = "vc.exportSettingsConfirmed"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -107,8 +129,37 @@ final class AppSettings {
         didSet { defaults.set(exportScale.rawValue, forKey: Keys.exportScale) }
     }
 
+    var videoNamingMode: VideoNamingMode {
+        didSet { defaults.set(videoNamingMode.rawValue, forKey: Keys.videoNamingMode) }
+    }
+
+    var videoCustomPrefix: String {
+        didSet { defaults.set(videoCustomPrefix, forKey: Keys.videoCustomPrefix) }
+    }
+
+    /// nil = save beside the source video.
+    var videoSaveDirectoryPath: String? {
+        didSet {
+            if let videoSaveDirectoryPath, !videoSaveDirectoryPath.isEmpty {
+                defaults.set(videoSaveDirectoryPath, forKey: Keys.videoSaveDirPath)
+            } else {
+                defaults.removeObject(forKey: Keys.videoSaveDirPath)
+            }
+        }
+    }
+
+    /// Once true, Cmd+S / Export uses the remembered folder & naming without prompting again.
+    var exportSettingsConfirmed: Bool {
+        didSet { defaults.set(exportSettingsConfirmed, forKey: Keys.exportSettingsConfirmed) }
+    }
+
     var frameSaveDirectoryURL: URL? {
         guard let path = frameSaveDirectoryPath, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    var videoSaveDirectoryURL: URL? {
+        guard let path = videoSaveDirectoryPath, !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
@@ -130,6 +181,15 @@ final class AppSettings {
         } else {
             self.exportScale = .original
         }
+        if let raw = defaults.string(forKey: Keys.videoNamingMode),
+           let mode = VideoNamingMode(rawValue: raw) {
+            self.videoNamingMode = mode
+        } else {
+            self.videoNamingMode = .videoTimestamp
+        }
+        self.videoCustomPrefix = defaults.string(forKey: Keys.videoCustomPrefix) ?? "clip"
+        self.videoSaveDirectoryPath = defaults.string(forKey: Keys.videoSaveDirPath)
+        self.exportSettingsConfirmed = defaults.bool(forKey: Keys.exportSettingsConfirmed)
 
         if let data = defaults.data(forKey: Keys.savedCustomRatios),
            let decoded = try? JSONDecoder().decode([CropAspect].self, from: data) {

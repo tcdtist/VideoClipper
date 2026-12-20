@@ -120,6 +120,9 @@ final class Clip: Identifiable {
     var exportState: ExportState = .idle
     var frameExportState: ExportState = .idle
     var lastSavedPngURL: URL?
+    /// The exported working copy for this clip. Subsequent saves overwrite this file
+    /// instead of creating -2/-3 duplicates, while keeping the original `url` untouched.
+    var workingOutputURL: URL?
 
     /// Per-clip edit history (AppModel.recordUndo/undo/redo drive these).
     var undoStack: [EditSnapshot] = []

@@ -46,17 +46,33 @@ nonisolated enum EditMath {
         return (shifted, CGSize(width: evenWidth, height: evenHeight))
     }
 
-    /// Scales a render uniformly so its shorter edge equals `shortEdge` (rounded to even pixels).
+    /// Scales a render so its shorter edge equals `shortEdge` (rounded to even pixels).
+    /// When `lockedAspect` (w/h) is provided, snaps the longer edge directly to the exact
+    /// preset ratio (e.g. 9:19 at 1080 → exact 1080×2280 instead of 1080×2282).
     static func scale(
         transform: CGAffineTransform,
         renderSize: CGSize,
-        toShortEdge shortEdge: CGFloat
+        toShortEdge shortEdge: CGFloat,
+        lockedAspect: CGFloat? = nil
     ) -> (transform: CGAffineTransform, renderSize: CGSize) {
         let currentShort = min(renderSize.width, renderSize.height)
         guard currentShort > 0, shortEdge > 0 else { return (transform, renderSize) }
-        let factor = shortEdge / currentShort
-        let targetW = max(2, (renderSize.width * factor / 2).rounded() * 2)
-        let targetH = max(2, (renderSize.height * factor / 2).rounded() * 2)
+
+        let targetW: CGFloat
+        let targetH: CGFloat
+        if let aspect = lockedAspect, aspect > 0 {
+            if aspect <= 1 {
+                targetW = max(2, (shortEdge / 2).rounded() * 2)
+                targetH = max(2, (shortEdge / aspect / 2).rounded() * 2)
+            } else {
+                targetH = max(2, (shortEdge / 2).rounded() * 2)
+                targetW = max(2, (shortEdge * aspect / 2).rounded() * 2)
+            }
+        } else {
+            let factor = shortEdge / currentShort
+            targetW = max(2, (renderSize.width * factor / 2).rounded() * 2)
+            targetH = max(2, (renderSize.height * factor / 2).rounded() * 2)
+        }
         let scaled = transform.concatenating(CGAffineTransform(
             scaleX: targetW / renderSize.width,
             y: targetH / renderSize.height
@@ -69,7 +85,8 @@ nonisolated enum EditMath {
         baseSize: CGSize,
         rotationQuarters: Int,
         cropRect: CGRect,
-        shortEdge: CGFloat?
+        shortEdge: CGFloat?,
+        lockedAspect: CGFloat? = nil
     ) -> CGSize {
         guard baseSize.width > 0, baseSize.height > 0 else { return .zero }
         let quarters = ((rotationQuarters % 4) + 4) % 4
@@ -79,7 +96,10 @@ nonisolated enum EditMath {
             height: max(2, (cropRect.height * rotated.height / 2).rounded() * 2)
         )
         if let shortEdge {
-            out = scale(transform: .identity, renderSize: out, toShortEdge: shortEdge).renderSize
+            out = scale(
+                transform: .identity, renderSize: out,
+                toShortEdge: shortEdge, lockedAspect: lockedAspect
+            ).renderSize
         }
         return out
     }

@@ -23,6 +23,8 @@ final class AppModel {
     var errorMessage: String?
     /// Transient confirmation label after saving or copying a PNG frame.
     var lastFrameFeedback: String?
+    /// Shown once before the first video export when settings haven't been confirmed yet.
+    var showFirstExportSheet = false
     /// True while a marker note field has focus — bare-key menu shortcuts
     /// (I/O/M/space/arrows) disable themselves so typing isn't hijacked.
     var isEditingNote = false
@@ -74,6 +76,7 @@ final class AppModel {
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
     /// Snapshot captured on entering Crop mode so Cancel/Esc restores cleanly.
     @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
+    @ObservationIgnored private var pendingExportClipID: Clip.ID?
 
     enum Tool { case trim, crop, marker, timeline }
 
@@ -832,8 +835,43 @@ final class AppModel {
             baseSize: clip.videoSize,
             rotationQuarters: clip.rotationQuarters,
             cropRect: clip.cropRect,
-            shortEdge: settings.exportScale.shortEdge
+            shortEdge: settings.exportScale.shortEdge,
+            lockedAspect: clip.isCropped ? clip.cropAspect.ratio : nil
         )
+    }
+
+    func chooseVideoSaveDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current = settings.videoSaveDirectoryURL {
+            panel.directoryURL = current
+        } else if let clip = selectedClip {
+            panel.directoryURL = clip.url.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settings.videoSaveDirectoryPath = url.path
+    }
+
+    func confirmFirstExportAndRun(remember: Bool) {
+        showFirstExportSheet = false
+        if remember {
+            settings.exportSettingsConfirmed = true
+        }
+        guard let id = pendingExportClipID,
+              let clip = clips.first(where: { $0.id == id }) else {
+            pendingExportClipID = nil
+            return
+        }
+        pendingExportClipID = nil
+        performExport(clip, chooseDestination: false)
+    }
+
+    func cancelFirstExport() {
+        showFirstExportSheet = false
+        pendingExportClipID = nil
     }
 
     func addAndApplyCustomRatio(width: Double, height: Double) -> Bool {
@@ -903,12 +941,22 @@ final class AppModel {
 
     func export(_ clip: Clip, chooseDestination: Bool = false) {
         guard clip.isLoaded, !clip.exportState.isExporting else { return }
-        if clip.hasActiveTimeline {
-            exportTimeline(clip, chooseDestination: chooseDestination)
+        if !clip.hasActiveTimeline, !canExport(clip) {
+            errorMessage = "No edits to export — trim, crop, rotate, mute, or pick an export scale first."
             return
         }
-        guard canExport(clip) else {
-            errorMessage = "No edits to export — trim, crop, rotate, mute, or pick an export scale first."
+        if !chooseDestination, clip.workingOutputURL == nil, !settings.exportSettingsConfirmed {
+            pendingExportClipID = clip.id
+            showFirstExportSheet = true
+            return
+        }
+        performExport(clip, chooseDestination: chooseDestination)
+    }
+
+    private func performExport(_ clip: Clip, chooseDestination: Bool) {
+        guard clip.isLoaded, !clip.exportState.isExporting else { return }
+        if clip.hasActiveTimeline {
+            exportTimeline(clip, chooseDestination: chooseDestination)
             return
         }
         clip.exportState = .exporting
@@ -917,6 +965,7 @@ final class AppModel {
             end: CMTime(seconds: clip.trimEnd, preferredTimescale: 600)
         )
         let crop = clip.isCropped ? clip.cropRect : nil
+        let lockedAspect = clip.isCropped ? clip.cropAspect.ratio : nil
         let quarters = clip.rotationQuarters
         let muteAudio = clip.isMuted
         let outputShortEdge = settings.exportScale.shortEdge
@@ -925,16 +974,29 @@ final class AppModel {
                 let temp = try await ClipEditExporter.export(
                     sourceURL: clip.mediaURL, timeRange: range,
                     rotationQuarters: quarters, cropRect: crop,
-                    muteAudio: muteAudio, outputShortEdge: outputShortEdge)
-                guard let destination = self.resolveDestination(
+                    muteAudio: muteAudio, outputShortEdge: outputShortEdge,
+                    lockedAspect: lockedAspect)
+                guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
                     clip.exportState = .idle
                     return
                 }
-                try ExportDestination.place(temp, at: destination)
+                let previousURL = clip.workingOutputURL
+                try ExportDestination.place(
+                    temp, at: destination,
+                    protecting: clip.url,
+                    allowOverwrite: isOverwrite
+                )
+                // If container extension changed (.mov ↔ .mp4) on an update, drop old copy.
+                if isOverwrite, let previousURL,
+                   previousURL.standardizedFileURL != destination.standardizedFileURL,
+                   previousURL.standardizedFileURL != clip.url.standardizedFileURL {
+                    try? FileManager.default.removeItem(at: previousURL)
+                }
+                clip.workingOutputURL = destination
                 clip.exportState = .done(destination)
-                AppLog.export.info("exported \(clip.url.lastPathComponent, privacy: .public) → \(destination.lastPathComponent, privacy: .public)")
+                AppLog.export.info("exported \(clip.url.lastPathComponent, privacy: .public) → \(destination.lastPathComponent, privacy: .public) overwrite=\(isOverwrite, privacy: .public)")
             } catch {
                 clip.exportState = .failed(error.localizedDescription)
                 self.errorMessage = "Couldn't export: \(error.localizedDescription)"
@@ -957,13 +1019,18 @@ final class AppModel {
                 let temp = try await TimelineComposer.export(
                     layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
                     rotationQuarters: quarters, cropRect: crop, range: range)
-                guard let destination = self.resolveDestination(
+                guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
                     clip.exportState = .idle
                     return
                 }
-                try ExportDestination.place(temp, at: destination)
+                try ExportDestination.place(
+                    temp, at: destination,
+                    protecting: clip.url,
+                    allowOverwrite: isOverwrite
+                )
+                clip.workingOutputURL = destination
                 clip.exportState = .done(destination)
                 AppLog.export.info("timeline exported → \(destination.lastPathComponent, privacy: .public)")
             } catch {
@@ -1071,15 +1138,43 @@ final class AppModel {
         }
     }
 
-    /// Auto-names beside the original, or asks via save panel. nil = user cancelled.
-    private func resolveDestination(for clip: Clip, produced temp: URL, choose: Bool) -> URL? {
+    /// Returns `(destination, allowOverwrite)`. Reuses the clip's existing working copy
+    /// on repeated Cmd+S so subsequent edits overwrite the copy — never the original.
+    private func resolveDestination(for clip: Clip, produced temp: URL, choose: Bool) -> (URL, Bool)? {
         let ext = temp.pathExtension
-        let auto = ExportDestination.nextAvailable(besides: clip.url, ext: ext)
-        guard choose else { return auto }
-        let panel = NSSavePanel()
-        panel.directoryURL = clip.url.deletingLastPathComponent()
-        panel.nameFieldStringValue = auto.lastPathComponent
-        if let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
-        return panel.runModal() == .OK ? panel.url : nil
+        if choose {
+            let options = ExportDestination.NamingOptions(
+                mode: settings.videoNamingMode,
+                customPrefix: settings.videoCustomPrefix,
+                directory: settings.videoSaveDirectoryURL
+            )
+            let suggested = ExportDestination.nextAvailable(besides: clip.url, ext: ext, options: options)
+            let panel = NSSavePanel()
+            panel.directoryURL = clip.workingOutputURL?.deletingLastPathComponent()
+                ?? suggested.deletingLastPathComponent()
+            panel.nameFieldStringValue = suggested.lastPathComponent
+            if let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
+            guard panel.runModal() == .OK, let chosen = panel.url else { return nil }
+            if chosen.standardizedFileURL == clip.url.standardizedFileURL {
+                errorMessage = "Please choose a different file name — the original video won't be overwritten."
+                return nil
+            }
+            return (chosen, true)
+        }
+
+        if let existing = clip.workingOutputURL {
+            let updated = existing.deletingPathExtension().appendingPathExtension(ext)
+            if updated.standardizedFileURL != clip.url.standardizedFileURL {
+                return (updated, true)
+            }
+        }
+
+        let options = ExportDestination.NamingOptions(
+            mode: settings.videoNamingMode,
+            customPrefix: settings.videoCustomPrefix,
+            directory: settings.videoSaveDirectoryURL
+        )
+        let fresh = ExportDestination.nextAvailable(besides: clip.url, ext: ext, options: options)
+        return (fresh, false)
     }
 }

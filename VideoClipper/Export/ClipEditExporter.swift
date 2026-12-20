@@ -36,7 +36,8 @@ nonisolated enum ClipEditExporter {
         rotationQuarters: Int,
         cropRect: CGRect? = nil,
         muteAudio: Bool = false,
-        outputShortEdge: CGFloat? = nil
+        outputShortEdge: CGFloat? = nil,
+        lockedAspect: CGFloat? = nil
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard try await asset.loadTracks(withMediaType: .video).first != nil else {
@@ -98,7 +99,8 @@ nonisolated enum ClipEditExporter {
             asset: exportAsset,
             rotationQuarters: rotationQuarters,
             cropRect: cropRect,
-            outputShortEdge: outputShortEdge
+            outputShortEdge: outputShortEdge,
+            lockedAspect: lockedAspect
         ) {
             exportSession.videoComposition = videoComposition
         }
@@ -183,13 +185,15 @@ nonisolated enum ClipEditExporter {
         url: URL,
         rotationQuarters: Int,
         cropRect: CGRect? = nil,
-        outputShortEdge: CGFloat? = nil
+        outputShortEdge: CGFloat? = nil,
+        lockedAspect: CGFloat? = nil
     ) async -> AVMutableVideoComposition? {
         await makeVideoComposition(
             asset: AVURLAsset(url: url),
             rotationQuarters: rotationQuarters,
             cropRect: cropRect,
-            outputShortEdge: outputShortEdge
+            outputShortEdge: outputShortEdge,
+            lockedAspect: lockedAspect
         )
     }
 
@@ -197,7 +201,8 @@ nonisolated enum ClipEditExporter {
         asset: AVAsset,
         rotationQuarters: Int,
         cropRect: CGRect? = nil,
-        outputShortEdge: CGFloat? = nil
+        outputShortEdge: CGFloat? = nil,
+        lockedAspect: CGFloat? = nil
     ) async -> AVMutableVideoComposition? {
         let quarters = ((rotationQuarters % 4) + 4) % 4
         let crop = (cropRect.map { !EditMath.isIdentityCrop($0) } ?? false) ? cropRect : nil
@@ -220,7 +225,8 @@ nonisolated enum ClipEditExporter {
         }
         if let targetShortEdge {
             (transform, renderSize) = EditMath.scale(
-                transform: transform, renderSize: renderSize, toShortEdge: targetShortEdge)
+                transform: transform, renderSize: renderSize,
+                toShortEdge: targetShortEdge, lockedAspect: lockedAspect)
         }
 
         let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
