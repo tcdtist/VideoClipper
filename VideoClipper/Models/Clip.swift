@@ -89,6 +89,8 @@ final class Clip: Identifiable {
 
     var duration: Double = 0
     var frameRate: Double = 30
+    /// Orientation-resolved pixel dimensions of the source video.
+    var videoSize: CGSize = .zero
     /// Displayed aspect of the source (orientation-resolved), before any user rotation.
     var videoAspect: CGFloat = 16.0 / 9.0
     var posterImage: NSImage?
@@ -224,7 +226,10 @@ final class Clip: Identifiable {
         if nominalFPS > 0 { frameRate = Double(nominalFPS) }
         let resolved = size.applying(transform)
         let w = abs(resolved.width), h = abs(resolved.height)
-        if w > 0, h > 0 { videoAspect = w / h }
+        if w > 0, h > 0 {
+            videoSize = CGSize(width: w, height: h)
+            videoAspect = w / h
+        }
 
         if let data = await Self.thumbnailDatas(url: activeURL, duration: duration, count: 1).first {
             posterImage = NSImage(data: data)

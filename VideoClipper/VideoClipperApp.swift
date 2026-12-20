@@ -80,6 +80,15 @@ struct AppCommands: Commands {
             Button(model.selectedClip?.isMuted == true ? "Unmute Audio" : "Mute Audio") { model.toggleMute() }
                 .keyboardShortcut("m", modifiers: .option)
                 .disabled(model.selectedClip == nil)
+            if model.activeTool == .crop {
+                Divider()
+                Button("Apply Crop") { model.applyCropAndExit() }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(model.isEditingNote)
+                Button("Cancel Crop") { model.cancelCropAndExit() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .disabled(model.isEditingNote)
+            }
             Divider()
             Button("Set Trim In") { model.setTrimIn() }
                 .keyboardShortcut("i", modifiers: [])

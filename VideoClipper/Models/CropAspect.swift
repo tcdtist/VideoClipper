@@ -25,6 +25,16 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
         .nineNineteenFive, .nineTwenty, .landscape, .portrait,
     ]
 
+    /// Shown directly in the crop bar to keep the toolbar uncluttered.
+    static let primaryPresets: [CropAspect] = [
+        .original, .vertical, .nineNineteen, .square,
+    ]
+
+    /// Tucked under the "More ▾" menu in the crop bar.
+    static let morePresets: [CropAspect] = [
+        .nineEighteen, .nineNineteenFive, .nineTwenty, .landscape, .portrait,
+    ]
+
     static let defaultCustomPresets: [CropAspect] = [
         .custom(width: 946, height: 2048),
     ]

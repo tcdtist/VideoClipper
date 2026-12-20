@@ -248,6 +248,19 @@ private struct ControlsView: View {
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
 
+                if model.activeTool != .crop, (clip.isCropped || model.settings.exportScale != .original) {
+                    let out = model.outputDimensions(for: clip)
+                    if out.width > 0 && out.height > 0 {
+                        Text("\(Int(out.width))×\(Int(out.height))")
+                            .font(.caption.monospacedDigit())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(.primary)
+                            .help("Active crop/scale output dimensions (⌘Z to undo, ⌘S to export)")
+                    }
+                }
+
                 Spacer()
 
                 Button {
@@ -406,7 +419,7 @@ private struct ControlsView: View {
                     model.exportSelected()
                 }
                 .fixedSize()
-                .disabled(!clip.hasEdits || clip.exportState.isExporting)
+                .disabled(!model.canExport(clip) || clip.exportState.isExporting)
                 .help("Export beside the original (⌘S); Export As… (⇧⌘S)")
             }
         }
@@ -422,17 +435,47 @@ private struct ControlsView: View {
     }
 
     private var cropRatioBar: some View {
-        VStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(CropAspect.builtInPresets) { aspect in
-                        ratioButton(aspect, removable: false)
+        @Bindable var settings = model.settings
+        let outSize = model.outputDimensions(for: clip)
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(CropAspect.primaryPresets) { aspect in
+                    ratioButton(aspect, removable: false)
+                }
+                ForEach(model.settings.savedCustomRatios) { aspect in
+                    ratioButton(aspect, removable: true)
+                }
+                Menu {
+                    ForEach(CropAspect.morePresets) { aspect in
+                        Button(aspect.label) { model.setCropAspect(aspect) }
                     }
-                    ForEach(model.settings.savedCustomRatios) { aspect in
-                        ratioButton(aspect, removable: true)
+                } label: {
+                    let inMore = CropAspect.morePresets.contains(clip.cropAspect)
+                    Text(inMore ? clip.cropAspect.label : "More")
+                        .font(.caption.weight(inMore ? .semibold : .regular))
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+                .fixedSize()
+
+                Spacer()
+
+                if outSize.width > 0 && outSize.height > 0 {
+                    Text("\(Int(outSize.width))×\(Int(outSize.height))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("Output video dimensions after crop & scale")
+                }
+
+                Picker("Scale", selection: $settings.exportScale) {
+                    ForEach(ExportScale.allCases) { scale in
+                        Text(scale.label).tag(scale)
                     }
                 }
-                .padding(.horizontal, 2)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .help("Target output resolution scale (bicubic, keeps aspect)")
             }
 
             HStack(spacing: 6) {
@@ -442,7 +485,7 @@ private struct ControlsView: View {
                 TextField("W", text: $customWidth)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
-                    .frame(width: 56)
+                    .frame(width: 52)
                     .focused($ratioFieldFocused)
                     .onSubmit { applyCustomRatioInput() }
                 Text(":")
@@ -450,18 +493,37 @@ private struct ControlsView: View {
                 TextField("H", text: $customHeight)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
-                    .frame(width: 56)
+                    .frame(width: 52)
                     .focused($ratioFieldFocused)
                     .onSubmit { applyCustomRatioInput() }
-                Button("Apply & Save") {
+                Button("Save Ratio") {
                     applyCustomRatioInput()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+
                 Spacer()
-                Text(clip.cropAspect.label)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+
+                Button("Reset") {
+                    model.resetCrop()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!clip.isCropped && clip.cropAspect == .original)
+
+                Button("Cancel") {
+                    model.cancelCropAndExit()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Discard changes from this crop session (Esc)")
+
+                Button("Apply Crop") {
+                    model.applyCropAndExit()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Apply crop to the video preview (Return). Use ⌘Z anytime to undo.")
             }
             .onChange(of: ratioFieldFocused) {
                 model.isEditingNote = ratioFieldFocused

@@ -72,6 +72,8 @@ final class AppModel {
     @ObservationIgnored private var timelineGeneration = 0
     @ObservationIgnored private var timelineRebuildTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
+    /// Snapshot captured on entering Crop mode so Cancel/Esc restores cleanly.
+    @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
 
     enum Tool { case trim, crop, marker, timeline }
 
@@ -725,9 +727,14 @@ final class AppModel {
         if tool == .timeline, !clip.isLoaded { return }
         let previous = activeTool
         activeTool = (activeTool == tool) ? nil : tool
-        if activeTool == .crop, !clip.isCropped {
-            // Opening Crop with no staged crop: start from the preset's centered frame.
-            clip.cropRect = Self.fittedCrop(aspect: clip.cropAspect, in: clip)
+        if activeTool == .crop {
+            cropEntrySnapshot = clip.editSnapshot()
+            if !clip.isCropped {
+                // Opening Crop with no staged crop: start from the preset's centered frame.
+                clip.cropRect = Self.fittedCrop(aspect: clip.cropAspect, in: clip)
+            }
+        } else if previous == .crop {
+            cropEntrySnapshot = nil
         }
         if activeTool == .timeline {
             player.pause()
@@ -784,6 +791,51 @@ final class AppModel {
         clip.cropRect = Self.fittedCrop(aspect: aspect, in: clip)
     }
 
+    /// Commits the staged crop to the live preview and exits Crop mode (Photo2Mac-style).
+    /// Non-destructive: `⌘Z` restores the pre-crop state anytime.
+    func applyCropAndExit() {
+        guard activeTool == .crop else { return }
+        cropEntrySnapshot = nil
+        activeTool = nil
+        applyPreviewComposition()
+    }
+
+    /// Reverts changes made during this Crop session and exits Crop mode.
+    func cancelCropAndExit() {
+        guard activeTool == .crop, let clip = selectedClip else { return }
+        if let snapshot = cropEntrySnapshot {
+            clip.restore(snapshot)
+        }
+        cropEntrySnapshot = nil
+        activeTool = nil
+        player.isMuted = clip.isMuted
+        applyPreviewComposition()
+    }
+
+    /// Clears the staged crop back to the original full frame.
+    func resetCrop() {
+        guard let clip = selectedClip else { return }
+        recordUndo()
+        clip.cropAspect = .original
+        clip.cropRect = EditMath.identityCrop
+        if activeTool != .crop {
+            applyPreviewComposition()
+        }
+    }
+
+    func canExport(_ clip: Clip) -> Bool {
+        clip.hasEdits || settings.exportScale != .original
+    }
+
+    func outputDimensions(for clip: Clip) -> CGSize {
+        EditMath.outputDimensions(
+            baseSize: clip.videoSize,
+            rotationQuarters: clip.rotationQuarters,
+            cropRect: clip.cropRect,
+            shortEdge: settings.exportScale.shortEdge
+        )
+    }
+
     func addAndApplyCustomRatio(width: Double, height: Double) -> Bool {
         guard let aspect = settings.addCustomRatio(width: width, height: height) else { return false }
         setCropAspect(aspect)
@@ -825,11 +877,20 @@ final class AppModel {
         let crop: CGRect? = (activeTool == .crop || !clip.isCropped) ? nil : clip.cropRect
         let quarters = clip.rotationQuarters
         let url = clip.mediaURL
+        let resumeTime = currentTime
+        let wasPaused = !isPlaying
         Task {
             let composition = await ClipEditExporter.makeVideoComposition(
                 url: url, rotationQuarters: quarters, cropRect: crop)
             guard generation == self.previewGeneration, self.player.currentItem === item else { return }
             item.videoComposition = composition
+            // Force AVPlayer to repaint the current frame immediately when paused
+            // so Apply Crop / Cancel Crop visually snaps right away.
+            if wasPaused {
+                await self.player.seek(
+                    to: CMTime(seconds: max(0, resumeTime), preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+            }
         }
     }
 
@@ -846,8 +907,8 @@ final class AppModel {
             exportTimeline(clip, chooseDestination: chooseDestination)
             return
         }
-        guard clip.hasEdits else {
-            errorMessage = "No edits to export — trim, crop, or rotate first."
+        guard canExport(clip) else {
+            errorMessage = "No edits to export — trim, crop, rotate, mute, or pick an export scale first."
             return
         }
         clip.exportState = .exporting
@@ -858,11 +919,13 @@ final class AppModel {
         let crop = clip.isCropped ? clip.cropRect : nil
         let quarters = clip.rotationQuarters
         let muteAudio = clip.isMuted
+        let outputShortEdge = settings.exportScale.shortEdge
         Task {
             do {
                 let temp = try await ClipEditExporter.export(
                     sourceURL: clip.mediaURL, timeRange: range,
-                    rotationQuarters: quarters, cropRect: crop, muteAudio: muteAudio)
+                    rotationQuarters: quarters, cropRect: crop,
+                    muteAudio: muteAudio, outputShortEdge: outputShortEdge)
                 guard let destination = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)

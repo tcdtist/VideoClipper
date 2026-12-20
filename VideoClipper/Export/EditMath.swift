@@ -46,6 +46,44 @@ nonisolated enum EditMath {
         return (shifted, CGSize(width: evenWidth, height: evenHeight))
     }
 
+    /// Scales a render uniformly so its shorter edge equals `shortEdge` (rounded to even pixels).
+    static func scale(
+        transform: CGAffineTransform,
+        renderSize: CGSize,
+        toShortEdge shortEdge: CGFloat
+    ) -> (transform: CGAffineTransform, renderSize: CGSize) {
+        let currentShort = min(renderSize.width, renderSize.height)
+        guard currentShort > 0, shortEdge > 0 else { return (transform, renderSize) }
+        let factor = shortEdge / currentShort
+        let targetW = max(2, (renderSize.width * factor / 2).rounded() * 2)
+        let targetH = max(2, (renderSize.height * factor / 2).rounded() * 2)
+        let scaled = transform.concatenating(CGAffineTransform(
+            scaleX: targetW / renderSize.width,
+            y: targetH / renderSize.height
+        ))
+        return (scaled, CGSize(width: targetW, height: targetH))
+    }
+
+    /// Computes even pixel output dimensions for a given base size, crop, and optional short-edge target.
+    static func outputDimensions(
+        baseSize: CGSize,
+        rotationQuarters: Int,
+        cropRect: CGRect,
+        shortEdge: CGFloat?
+    ) -> CGSize {
+        guard baseSize.width > 0, baseSize.height > 0 else { return .zero }
+        let quarters = ((rotationQuarters % 4) + 4) % 4
+        let rotated = quarters % 2 == 0 ? baseSize : CGSize(width: baseSize.height, height: baseSize.width)
+        var out = CGSize(
+            width: max(2, (cropRect.width * rotated.width / 2).rounded() * 2),
+            height: max(2, (cropRect.height * rotated.height / 2).rounded() * 2)
+        )
+        if let shortEdge {
+            out = scale(transform: .identity, renderSize: out, toShortEdge: shortEdge).renderSize
+        }
+        return out
+    }
+
     /// Rotate a normalized crop rect by the same +90° clockwise step as the Rotate button, so a
     /// pending crop tracks the content through a rotation instead of being wiped. Point map for
     /// +90° CW (origin top-left, y down): (x,y) → (1−y, x); a rect's width/height swap.

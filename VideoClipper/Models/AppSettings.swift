@@ -27,6 +27,32 @@ enum FrameNamingMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Target export resolution scale based on the output's short edge (keeps aspect exact,
+/// never stretches). Uses AVFoundation bicubic scaling — fast & native, not AI super-res.
+enum ExportScale: String, CaseIterable, Identifiable, Codable {
+    case original
+    case hd1080
+    case qhd2k
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .original: "Original"
+        case .hd1080: "1080p"
+        case .qhd2k: "2K (1440)"
+        }
+    }
+
+    var shortEdge: CGFloat? {
+        switch self {
+        case .original: nil
+        case .hd1080: 1080
+        case .qhd2k: 1440
+        }
+    }
+}
+
 @Observable
 final class AppSettings {
     private enum Keys {
@@ -36,6 +62,7 @@ final class AppSettings {
         static let applyCrop = "vc.frameApplyCrop"
         static let savedCustomRatios = "vc.savedCustomRatios"
         static let showAdvancedTools = "vc.showAdvancedTools"
+        static let exportScale = "vc.exportScale"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -76,6 +103,10 @@ final class AppSettings {
         didSet { defaults.set(showAdvancedTools, forKey: Keys.showAdvancedTools) }
     }
 
+    var exportScale: ExportScale {
+        didSet { defaults.set(exportScale.rawValue, forKey: Keys.exportScale) }
+    }
+
     var frameSaveDirectoryURL: URL? {
         guard let path = frameSaveDirectoryPath, !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
@@ -93,6 +124,12 @@ final class AppSettings {
         self.frameSaveDirectoryPath = defaults.string(forKey: Keys.saveDirPath)
         self.frameApplyCrop = defaults.bool(forKey: Keys.applyCrop)
         self.showAdvancedTools = defaults.bool(forKey: Keys.showAdvancedTools)
+        if let raw = defaults.string(forKey: Keys.exportScale),
+           let scale = ExportScale(rawValue: raw) {
+            self.exportScale = scale
+        } else {
+            self.exportScale = .original
+        }
 
         if let data = defaults.data(forKey: Keys.savedCustomRatios),
            let decoded = try? JSONDecoder().decode([CropAspect].self, from: data) {
