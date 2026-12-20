@@ -733,11 +733,23 @@ final class AppModel {
         if activeTool == .crop {
             cropEntrySnapshot = clip.editSnapshot()
             if !clip.isCropped {
-                // Opening Crop with no staged crop: start from the preset's centered frame.
+                // Pre-select the configured default ratio (9:19) for fast one-Enter workflow.
+                clip.cropAspect = settings.defaultCropAspect
                 clip.cropRect = Self.fittedCrop(aspect: clip.cropAspect, in: clip)
             }
         } else if previous == .crop {
             cropEntrySnapshot = nil
+        }
+        if activeTool == .scale, settings.exportScale == .original {
+            let current = outputDimensions(for: clip)
+            let shortEdge = min(current.width, current.height)
+            if shortEdge > 0 {
+                if shortEdge < 1080 {
+                    settings.exportScale = .hd1080
+                } else if shortEdge < 1440 {
+                    settings.exportScale = .qhd2k
+                }
+            }
         }
         if activeTool == .timeline {
             player.pause()

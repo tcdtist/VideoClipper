@@ -374,7 +374,7 @@ private struct ControlsView: View {
                            hasEdit: model.settings.exportScale != .original) {
                     model.toggleTool(.scale)
                 }
-                .help("Output resolution scale — Original / 1080p / 2K (S)")
+                .help("Output resolution scale — Original / 1080p / 2K / 4K (S)")
 
                 if model.settings.showAdvancedTools {
                     toolButton("Mark", systemImage: "bookmark", isActive: model.activeTool == .marker,
@@ -806,6 +806,12 @@ private struct CaptureSettingsPopover: View {
 
             Toggle("Apply staged crop when saving PNG", isOn: $settings.frameApplyCrop)
                 .font(.callout)
+
+            Picker("Default crop ratio", selection: $settings.defaultCropAspect) {
+                ForEach(CropAspect.primaryPresets + CropAspect.morePresets + settings.savedCustomRatios) { aspect in
+                    Text(aspect.label).tag(aspect)
+                }
+            }
 
             Divider()
 

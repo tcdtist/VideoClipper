@@ -51,6 +51,7 @@ enum ExportScale: String, CaseIterable, Identifiable, Codable {
     case original
     case hd1080
     case qhd2k
+    case uhd4k
 
     var id: String { rawValue }
 
@@ -59,6 +60,7 @@ enum ExportScale: String, CaseIterable, Identifiable, Codable {
         case .original: "Original"
         case .hd1080: "1080p"
         case .qhd2k: "2K (1440)"
+        case .uhd4k: "4K (2160)"
         }
     }
 
@@ -67,6 +69,7 @@ enum ExportScale: String, CaseIterable, Identifiable, Codable {
         case .original: nil
         case .hd1080: 1080
         case .qhd2k: 1440
+        case .uhd4k: 2160
         }
     }
 }
@@ -100,6 +103,7 @@ final class AppSettings {
         static let saveDirPath = "vc.frameSaveDirectoryPath"
         static let applyCrop = "vc.frameApplyCrop"
         static let savedCustomRatios = "vc.savedCustomRatios"
+        static let defaultCropAspect = "vc.defaultCropAspect"
         static let showAdvancedTools = "vc.showAdvancedTools"
         static let exportScale = "vc.exportScale"
         static let exportQuality = "vc.exportQuality"
@@ -138,6 +142,15 @@ final class AppSettings {
         didSet {
             if let data = try? JSONEncoder().encode(savedCustomRatios) {
                 defaults.set(data, forKey: Keys.savedCustomRatios)
+            }
+        }
+    }
+
+    /// Pre-selected ratio when opening Crop (C) on an uncropped clip.
+    var defaultCropAspect: CropAspect {
+        didSet {
+            if let data = try? JSONEncoder().encode(defaultCropAspect) {
+                defaults.set(data, forKey: Keys.defaultCropAspect)
             }
         }
     }
@@ -228,6 +241,12 @@ final class AppSettings {
             self.savedCustomRatios = decoded
         } else {
             self.savedCustomRatios = CropAspect.defaultCustomPresets
+        }
+        if let data = defaults.data(forKey: Keys.defaultCropAspect),
+           let decoded = try? JSONDecoder().decode(CropAspect.self, from: data) {
+            self.defaultCropAspect = decoded
+        } else {
+            self.defaultCropAspect = .nineNineteen
         }
     }
 

@@ -30,8 +30,8 @@ Forked from [tolkokolom/VideoClipper](https://github.com/tolkokolom/VideoClipper
 
 ## Features
 
-- **Crop & Custom Ratios (`C`)** — drag and resize locked to `Original`, `9:16`, `9:19`, `1:1`, plus `More` (`9:18`, `9:19.5`, `9:20`, `16:9`, `4:5`) and saved custom `W:H` ratios (e.g., `946:2048`) stored in `UserDefaults`. Press `Return` / `Apply Crop` to snap the live preview, `Esc` to cancel. Rotating `+90°` swaps `W ↔ H`.
-- **Output Scale (`S`)** — separate scale bar targeting `Original`, `1080p`, or `2K (1440)`. When a preset ratio is locked, output dimensions snap directly (e.g., `9:19` at `1080p` → `1080×2280`, at `2K` → `1440×3040`). Uses native AVFoundation bicubic scaling (fast, exact dimensions, not AI super-resolution).
+- **Crop & Custom Ratios (`C`)** — opens pre-selected to your default ratio (`9:19`, configurable in `⚙`). Drag and resize locked to `Original`, `9:16`, `9:19`, `1:1`, plus `More` (`9:18`, `9:19.5`, `9:20`, `16:9`, `4:5`) and saved custom `W:H` ratios (e.g., `946:2048`) stored in `UserDefaults`. Press `Return` / `Apply Crop` to snap the live preview, `Esc` to cancel. Rotating `+90°` swaps `W ↔ H`.
+- **Output Scale (`S`)** — separate scale bar targeting `Original`, `1080p`, `2K (1440)`, or `4K (2160)`. When opened from `Original`, automatically suggests one tier above the current resolution (`<1080 → 1080p`, `<1440 → 2K`). Locked preset ratios snap exactly (e.g., `9:19` at `1080p` → `1080×2280`, at `2K` → `1440×3040`, at `4K` → `2160×4560`). Uses native AVFoundation bicubic scaling (fast, exact dimensions, not AI super-resolution).
 - **Trim (`T`)** — drag handles or press `I` / `O` with sub-second precision (`0.03s` minimum span, `5ms` edit detection) and deterministic frame stepping (`←` / `→`). Preserves fractional NTSC frame rates (`23.976`, `29.97`, `59.94`).
 - **Rotate (`R` / `⌘R`)** — `90°` clockwise with a lossless passthrough `.mov` fast-path when rotation/mute is the only edit.
 - **Mute / Strip Audio (`M` / `⌥M`)** — mutes live preview immediately and removes all audio tracks on export.
