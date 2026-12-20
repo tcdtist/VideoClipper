@@ -78,8 +78,11 @@ final class AppModel {
     @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
     @ObservationIgnored private var pendingExportClipID: Clip.ID?
     /// Visual framing-box mode inside Timeline so users can drag/resize a crop box
-    /// directly on the video for the selected segment only.
+    /// directly on the **uncropped** full frame for the selected segment only.
     var isFramingSegment = false
+    /// When true, Timeline `Crop Box` shows the full uncropped rotated frame so the user
+    /// can move/resize freely across the entire original video angle.
+    var isFramingFullSource = false
 
     enum Tool { case trim, crop, scale, marker, timeline }
 
@@ -499,6 +502,7 @@ final class AppModel {
               let layer = clip.timelineLayers.first, !layer.reversed,
               abs(layer.speed - 1.0) < 1e-4,
               abs(layer.zoom - 1.0) < 1e-3,
+              layer.customCropRect == nil,
               abs(layer.start) < 1e-9,
               abs(layer.sourceIn - clip.trimStart) < 1e-9,
               abs(layer.sourceOut - clip.trimEnd) < 1e-9 else { return }
@@ -517,14 +521,15 @@ final class AppModel {
         let copy = TimelineLayer(
             sourceIn: source.sourceIn, sourceOut: source.sourceOut,
             start: source.start, reversed: source.reversed,
-            speed: source.speed, zoom: source.zoom, zoomCenter: source.zoomCenter)
+            speed: source.speed, zoom: source.zoom, zoomCenter: source.zoomCenter,
+            customCropRect: source.customCropRect)
         clip.timelineLayers.insert(copy, at: index + 1)
         selectedLayerID = copy.id
         refreshTimelinePreview()
     }
 
     /// Splits the selected layer at the current playhead into two contiguous segments
-    /// so only one segment can be speed-scaled or zoomed without affecting the rest.
+    /// so only the selected segment can be reframed, zoomed, or speed-scaled.
     func splitSelectedLayerAtPlayhead() {
         guard activeTool == .timeline, let clip = selectedClip,
               let id = selectedLayerID, let index = layerIndex(id) else { return }
@@ -543,7 +548,8 @@ final class AppModel {
             reversed: layer.reversed,
             speed: layer.speed,
             zoom: layer.zoom,
-            zoomCenter: layer.zoomCenter
+            zoomCenter: layer.zoomCenter,
+            customCropRect: layer.customCropRect
         )
         clip.timelineLayers[index] = left
         clip.timelineLayers.insert(right, at: index + 1)
@@ -556,6 +562,7 @@ final class AppModel {
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
         let clamped = min(max(1.0, requested), 4.0)
         guard abs(clip.timelineLayers[index].zoom - clamped) > 1e-3 else { return }
+        clip.timelineLayers[index].customCropRect = nil
         clip.timelineLayers[index].zoom = clamped
         if clamped <= 1.001 {
             clip.timelineLayers[index].zoomCenter = CGPoint(x: 0.5, y: 0.5)
@@ -579,15 +586,57 @@ final class AppModel {
         refreshTimelinePreview()
     }
 
+    /// One-click shortcut: splits the clip at the playhead and immediately opens
+    /// the visual full-source crop box for the segment **from here to the end**,
+    /// keeping everything before the playhead untouched.
+    func cropFromPlayheadOnward() -> CGRect? {
+        guard let clip = selectedClip, clip.isLoaded else { return nil }
+        if activeTool != .timeline {
+            toggleTool(.timeline)
+        }
+        guard let id = selectedLayerID, let index = layerIndex(id) else { return nil }
+        let layer = clip.timelineLayers[index]
+        // Split at playhead when we're in the middle of the selected layer.
+        if currentTime > layer.start + minLayerLength,
+           currentTime < layer.end - minLayerLength {
+            splitSelectedLayerAtPlayhead()
+        }
+        guard let activeID = selectedLayerID,
+              let activeLayer = clip.timelineLayers.first(where: { $0.id == activeID }) else { return nil }
+        let baseCrop = activeLayer.customCropRect ?? (clip.isCropped ? clip.cropRect : EditMath.identityCrop)
+        isFramingFullSource = true
+        isFramingSegment = true
+        refreshTimelinePreview()
+        return baseCrop
+    }
+
+    /// Applies a normalized crop rect (in **full uncropped rotated source** coordinates)
+    /// to the selected segment ONLY. Segments before/after keep their own framing.
+    func applySegmentSourceCrop(_ sourceCrop: CGRect, to id: TimelineLayer.ID) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        recordUndo()
+        clip.timelineLayers[index].customCropRect = sourceCrop
+        clip.timelineLayers[index].zoom = 1.0
+        clip.timelineLayers[index].zoomCenter = CGPoint(x: 0.5, y: 0.5)
+        isFramingSegment = false
+        isFramingFullSource = false
+        refreshTimelinePreview()
+    }
+
     /// Applies a normalized crop rect (0…1 inside the current output frame) directly
     /// as the selected segment's zoom + pan center, preserving output aspect.
     func applySegmentCropRect(_ rect: CGRect, to id: TimelineLayer.ID) {
+        if isFramingFullSource {
+            applySegmentSourceCrop(rect, to: id)
+            return
+        }
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
         let w = max(0.25, min(1.0, rect.width))
         let h = max(0.25, min(1.0, rect.height))
         let zoom = min(max(1.0, max(1.0 / w, 1.0 / h)), 4.0)
         let center = CGPoint(x: rect.midX, y: rect.midY)
         recordUndo()
+        clip.timelineLayers[index].customCropRect = nil
         clip.timelineLayers[index].zoom = zoom
         let half = 0.5 / zoom
         clip.timelineLayers[index].zoomCenter = CGPoint(
@@ -601,10 +650,13 @@ final class AppModel {
     func resetLayerZoom(_ id: TimelineLayer.ID) {
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
         isFramingSegment = false
-        guard clip.timelineLayers[index].zoom > 1.001 else { return }
+        isFramingFullSource = false
+        let layer = clip.timelineLayers[index]
+        guard layer.zoom > 1.001 || layer.customCropRect != nil else { return }
         recordUndo()
         clip.timelineLayers[index].zoom = 1.0
         clip.timelineLayers[index].zoomCenter = CGPoint(x: 0.5, y: 0.5)
+        clip.timelineLayers[index].customCropRect = nil
         refreshTimelinePreview()
     }
 
@@ -829,13 +881,24 @@ final class AppModel {
         let url = clip.mediaURL
         let reversedURL = clip.reversedAsset.readyURL
         let quarters = clip.rotationQuarters
-        let crop = clip.isCropped ? clip.cropRect : nil
+        let crop: CGRect? = (isFramingSegment && isFramingFullSource)
+            ? nil
+            : (clip.isCropped ? clip.cropRect : nil)
+        let previewLayers: [TimelineLayer] = (isFramingSegment && isFramingFullSource)
+            ? layers.map { l in
+                var c = l
+                c.customCropRect = nil
+                c.zoom = 1.0
+                c.zoomCenter = CGPoint(x: 0.5, y: 0.5)
+                return c
+            }
+            : layers
         timelineRebuildTask?.cancel()
         timelineRebuildTask = Task {
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
             guard let (composition, videoComposition) = try? await TimelineComposer.makeComposition(
-                layers: layers, sourceURL: url, reversedURL: reversedURL,
+                layers: previewLayers, sourceURL: url, reversedURL: reversedURL,
                 rotationQuarters: quarters, cropRect: crop) else { return }
             guard generation == self.timelineGeneration, self.activeTool == .timeline else { return }
             let resumeTime = self.currentTime
@@ -860,6 +923,7 @@ final class AppModel {
         activeTool = (activeTool == tool) ? nil : tool
         if activeTool != .timeline {
             isFramingSegment = false
+            isFramingFullSource = false
         }
         if activeTool == .crop {
             cropEntrySnapshot = clip.editSnapshot()

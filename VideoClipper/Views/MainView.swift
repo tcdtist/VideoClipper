@@ -141,9 +141,11 @@ struct MainView: View {
                        model.isFramingSegment,
                        let id = model.selectedLayerID,
                        clip.timelineLayers.contains(where: { $0.id == id }) {
+                        let videoAspect = model.isFramingFullSource ? clip.rotatedAspect : clip.previewAspect
+                        let lockedRatio = clip.cropAspect.ratio ?? clip.previewAspect
                         CropOverlay(
-                            videoRect: EditMath.fit(aspect: clip.previewAspect, in: geo.size),
-                            aspect: clip.previewAspect,
+                            videoRect: EditMath.fit(aspect: videoAspect, in: geo.size),
+                            aspect: lockedRatio,
                             cropRect: $segmentDraftCrop,
                             onEditBegan: {}
                         )
@@ -507,21 +509,23 @@ private struct ControlsView: View {
     }
 
     private func segmentZoomBar(layer: TimelineLayer) -> some View {
-        HStack(spacing: 8) {
+        let hasCustomFrame = layer.customCropRect != nil || layer.zoom > 1.001
+        return HStack(spacing: 8) {
             Image(systemName: "viewfinder")
                 .font(.caption)
-                .foregroundStyle(layer.zoom > 1.001 || model.isFramingSegment ? Color.orange : .secondary)
+                .foregroundStyle(hasCustomFrame || model.isFramingSegment ? Color.orange : .secondary)
             Text("Segment Frame:")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             if model.isFramingSegment {
-                Text("Drag box / corners to frame this segment")
+                Text("Drag full-source frame (keeps ratio) · Only applies to selected segment")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") {
                     model.isFramingSegment = false
+                    model.isFramingFullSource = false
                     model.refreshTimelinePreview()
                 }
                 .buttonStyle(.bordered)
@@ -533,25 +537,30 @@ private struct ControlsView: View {
                 .controlSize(.small)
             } else {
                 Button {
-                    let z = max(1.0, layer.zoom)
-                    let size = 1.0 / z
-                    let half = size / 2
-                    let cx = min(max(layer.zoomCenter.x, half), 1.0 - half)
-                    let cy = min(max(layer.zoomCenter.y, half), 1.0 - half)
-                    if z <= 1.001 {
-                        segmentDraftCrop = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
-                    } else {
-                        segmentDraftCrop = CGRect(x: cx - half, y: cy - half, width: size, height: size)
-                    }
+                    let base = layer.customCropRect ?? (clip.isCropped ? clip.cropRect : EditMath.identityCrop)
+                    segmentDraftCrop = base
+                    model.isFramingFullSource = true
                     model.isFramingSegment = true
                     model.refreshTimelinePreview()
                 } label: {
-                    Label("Crop Box", systemImage: "crop")
+                    Label("Reframe Segment", systemImage: "crop")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Draw a visual crop box directly on the video for this segment only (keeps output ratio)")
+                .help("Open full uncropped source for this segment to pick a different angle/zoom (same output ratio)")
+
+                Button {
+                    if let base = model.cropFromPlayheadOnward() {
+                        segmentDraftCrop = base
+                    }
+                } label: {
+                    Label("Crop From Here →", systemImage: "scissors.badge.ellipsis")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Split at playhead and crop from here onward — keeps everything before untouched!")
 
                 Slider(
                     value: Binding(
@@ -561,16 +570,16 @@ private struct ControlsView: View {
                     in: 1.0...4.0,
                     step: 0.05
                 )
-                .frame(maxWidth: 150)
+                .frame(maxWidth: 120)
                 .controlSize(.small)
-                Text(String(format: "%.2f×", layer.zoom))
+                Text(layer.customCropRect != nil ? "Custom" : String(format: "%.2f×", layer.zoom))
                     .font(.caption.monospacedDigit())
-                    .frame(width: 42, alignment: .trailing)
-                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
+                    .frame(width: 48, alignment: .trailing)
+                    .foregroundStyle(hasCustomFrame ? Color.orange : .secondary)
 
                 Spacer()
 
-                if layer.zoom > 1.001 {
+                if hasCustomFrame {
                     Button("Reset") {
                         model.resetLayerZoom(layer.id)
                     }

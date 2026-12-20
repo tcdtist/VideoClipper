@@ -72,8 +72,10 @@ nonisolated enum TimelineComposer {
         let frameRate = (try? await sourceTrack.load(.nominalFrameRate)) ?? 30
 
         let quarters = ((rotationQuarters % 4) + 4) % 4
-        var (transform, renderSize) = EditMath.rotation(
+        let (baseTransform, baseSize) = EditMath.rotation(
             naturalSize: naturalSize, preferredTransform: preferredTransform, quarters: quarters)
+        var transform = baseTransform
+        var renderSize = baseSize
         if let cropRect, !EditMath.isIdentityCrop(cropRect) {
             (transform, renderSize) = EditMath.applyCrop(
                 cropRect, transform: transform, renderSize: renderSize)
@@ -129,10 +131,17 @@ nonisolated enum TimelineComposer {
             if let top = region.topLayerIndex {
                 var layerInstructions: [AVMutableVideoCompositionLayerInstruction] = []
                 let topLayer = layers[top]
-                let topTransform = EditMath.applyZoom(
-                    topLayer.zoom, center: topLayer.zoomCenter,
-                    to: transform, renderSize: renderSize
-                )
+                let topTransform: CGAffineTransform
+                if let segCrop = topLayer.customCropRect {
+                    topTransform = EditMath.applySourceCrop(
+                        segCrop, to: baseTransform, sourceSize: baseSize, outputSize: renderSize
+                    )
+                } else {
+                    topTransform = EditMath.applyZoom(
+                        topLayer.zoom, center: topLayer.zoomCenter,
+                        to: transform, renderSize: renderSize
+                    )
+                }
                 let visible = AVMutableVideoCompositionLayerInstruction(
                     assetTrack: compositionTracks[top])
                 visible.setTransform(topTransform, at: .zero)

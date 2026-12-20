@@ -325,10 +325,17 @@ struct TimelineTrackView: View {
 
     private func label(for layer: TimelineLayer, zIndex: Int) -> String {
         let length = layer.end - layer.start
-        let zoomTag = layer.zoom > 1.001 ? " · 🔍\(Self.formatSpeed(Double(layer.zoom)))×" : ""
+        let frameTag: String
+        if layer.customCropRect != nil {
+            frameTag = " · Custom"
+        } else if layer.zoom > 1.001 {
+            frameTag = " · 🔍\(Self.formatSpeed(Double(layer.zoom)))×"
+        } else {
+            frameTag = ""
+        }
         let speedTag = abs(layer.speed - 1.0) > 1e-4 ? " · \(Self.formatSpeed(layer.speed))×" : ""
         let rendering = layer.reversed && clip.reversedAsset.isRendering
-        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s\(zoomTag)\(speedTag)"
+        return "L\(zIndex + 1) · \(String(format: "%.1f", length))s\(frameTag)\(speedTag)"
             + (rendering ? " · reversing…" : "")
     }
 

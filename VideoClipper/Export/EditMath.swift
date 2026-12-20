@@ -103,6 +103,36 @@ nonisolated enum EditMath {
             .concatenating(CGAffineTransform(scaleX: clampedZoom, y: clampedZoom))
     }
 
+    /// Maps a segment's normalized crop rect (in the **rotated full source** space) into
+    /// `renderSize` (aspect-fill: fills the output frame cleanly with zero black bars,
+    /// preserving the output aspect ratio across the entire exported video).
+    static func applySourceCrop(
+        _ sourceCrop: CGRect,
+        to baseTransform: CGAffineTransform,
+        sourceSize: CGSize,
+        outputSize: CGSize
+    ) -> CGAffineTransform {
+        guard sourceSize.width > 0, sourceSize.height > 0,
+              outputSize.width > 0, outputSize.height > 0 else {
+            return baseTransform
+        }
+        let cropRect = CGRect(
+            x: sourceCrop.minX * sourceSize.width,
+            y: sourceCrop.minY * sourceSize.height,
+            width: max(2, sourceCrop.width * sourceSize.width),
+            height: max(2, sourceCrop.height * sourceSize.height)
+        )
+        let scale = max(outputSize.width / cropRect.width, outputSize.height / cropRect.height)
+        let scaledW = cropRect.width * scale
+        let scaledH = cropRect.height * scale
+        let offsetX = (outputSize.width - scaledW) / 2
+        let offsetY = (outputSize.height - scaledH) / 2
+        return baseTransform
+            .concatenating(CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(translationX: offsetX, y: offsetY))
+    }
+
     /// Computes even pixel output dimensions for a given base size, crop, and optional short-edge target.
     static func outputDimensions(
         baseSize: CGSize,
