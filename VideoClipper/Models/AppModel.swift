@@ -77,6 +77,9 @@ final class AppModel {
     /// Snapshot captured on entering Crop mode so Cancel/Esc restores cleanly.
     @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
     @ObservationIgnored private var pendingExportClipID: Clip.ID?
+    /// Visual framing-box mode inside Timeline so users can drag/resize a crop box
+    /// directly on the video for the selected segment only.
+    var isFramingSegment = false
 
     enum Tool { case trim, crop, scale, marker, timeline }
 
@@ -574,8 +577,28 @@ final class AppModel {
         refreshTimelinePreview()
     }
 
+    /// Applies a normalized crop rect (0…1 inside the current output frame) directly
+    /// as the selected segment's zoom + pan center, preserving output aspect.
+    func applySegmentCropRect(_ rect: CGRect, to id: TimelineLayer.ID) {
+        guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        let w = max(0.25, min(1.0, rect.width))
+        let h = max(0.25, min(1.0, rect.height))
+        let zoom = min(max(1.0, max(1.0 / w, 1.0 / h)), 4.0)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        recordUndo()
+        clip.timelineLayers[index].zoom = zoom
+        let half = 0.5 / zoom
+        clip.timelineLayers[index].zoomCenter = CGPoint(
+            x: min(max(center.x, half), 1.0 - half),
+            y: min(max(center.y, half), 1.0 - half)
+        )
+        isFramingSegment = false
+        refreshTimelinePreview()
+    }
+
     func resetLayerZoom(_ id: TimelineLayer.ID) {
         guard let clip = selectedClip, let index = layerIndex(id) else { return }
+        isFramingSegment = false
         guard clip.timelineLayers[index].zoom > 1.001 else { return }
         recordUndo()
         clip.timelineLayers[index].zoom = 1.0
@@ -787,7 +810,20 @@ final class AppModel {
               !clip.timelineLayers.isEmpty else { return }
         timelineGeneration += 1
         let generation = timelineGeneration
-        let layers = clip.timelineLayers
+        let layers: [TimelineLayer]
+        if isFramingSegment, let activeID = selectedLayerID {
+            // While framing a segment with the visual crop box, show the unzoomed
+            // full frame for that segment so the user can clearly see what to frame.
+            layers = clip.timelineLayers.map { layer in
+                guard layer.id == activeID else { return layer }
+                var copy = layer
+                copy.zoom = 1.0
+                copy.zoomCenter = CGPoint(x: 0.5, y: 0.5)
+                return copy
+            }
+        } else {
+            layers = clip.timelineLayers
+        }
         let url = clip.mediaURL
         let reversedURL = clip.reversedAsset.readyURL
         let quarters = clip.rotationQuarters
@@ -820,6 +856,9 @@ final class AppModel {
         if tool == .timeline, !clip.isLoaded { return }
         let previous = activeTool
         activeTool = (activeTool == tool) ? nil : tool
+        if activeTool != .timeline {
+            isFramingSegment = false
+        }
         if activeTool == .crop {
             cropEntrySnapshot = clip.editSnapshot()
             if !clip.isCropped {

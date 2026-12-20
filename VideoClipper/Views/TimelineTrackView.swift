@@ -38,43 +38,48 @@ struct TimelineTrackView: View {
     @State private var zoom: CGFloat = 1
 
     private var stackHeight: CGFloat {
-        // lane 16 + ruler 18 + rows, with the VStack's 4 pt gaps.
-        38 + CGFloat(clip.timelineLayers.count) * (rowHeight + 4)
+        // toolbar 24 + lane 16 + ruler 18 + rows, with the VStack's 4 pt gaps.
+        62 + CGFloat(clip.timelineLayers.count) * (rowHeight + 4)
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ScrollView(.horizontal) {
-                VStack(spacing: 4) {
-                    trimActionLane.frame(height: 16)
-                    ruler.frame(height: 18)
-                    // Reversed: array end = topmost layer = first row, AE-style.
-                    ForEach(Array(clip.timelineLayers.enumerated()).reversed(), id: \.element.id) { index, layer in
-                        trackRow(layer: layer, zIndex: index)
-                            .frame(height: rowHeight)
+        VStack(spacing: 4) {
+            zoomControls
+                .frame(maxWidth: .infinity, alignment: .trailing)
+
+            GeometryReader { geo in
+                ScrollView(.horizontal) {
+                    VStack(spacing: 4) {
+                        trimActionLane.frame(height: 16)
+                        ruler.frame(height: 18)
+                        // Reversed: array end = topmost layer = first row, AE-style.
+                        ForEach(Array(clip.timelineLayers.enumerated()).reversed(), id: \.element.id) { index, layer in
+                            trackRow(layer: layer, zIndex: index)
+                                .frame(height: rowHeight)
+                        }
                     }
+                    .frame(width: max(geo.size.width, geo.size.width * zoom))
                 }
-                .frame(width: max(geo.size.width, geo.size.width * zoom))
+                .scrollIndicators(zoom > 1 ? .visible : .hidden)
             }
-            .scrollIndicators(zoom > 1 ? .visible : .hidden)
         }
         .frame(height: stackHeight)
-        .overlay(alignment: .topTrailing) { zoomControls }
         .onChange(of: model.selectedClipID) { zoom = 1 }
     }
 
-    /// Fixed toolbar (never scrolls with the zoomed timeline): actions for the
-    /// selected layer, then the zoom buttons.
+    /// Dedicated non-overlapping action bar above the timeline ruler.
     private var zoomControls: some View {
         HStack(spacing: 8) {
             if let id = model.selectedLayerID,
                let layer = clip.timelineLayers.first(where: { $0.id == id }) {
                 Button { model.splitSelectedLayerAtPlayhead() } label: {
-                    Image(systemName: "scissors")
+                    Label("Split", systemImage: "scissors")
                 }
                 .disabled(model.currentTime <= layer.start + model.minLayerLength
                           || model.currentTime >= layer.end - model.minLayerLength)
-                .help("Split layer at playhead")
+                .help("Split segment at playhead")
+
+                Divider().frame(height: 12)
 
                 Menu {
                     Button("1× (Original frame)") { model.resetLayerZoom(layer.id) }
@@ -85,16 +90,16 @@ struct TimelineTrackView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         Image(systemName: "viewfinder")
-                        Text("\(Self.formatSpeed(Double(layer.zoom)))×")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        Text("Zoom \(Self.formatSpeed(Double(layer.zoom)))×")
+                            .monospacedDigit()
                     }
-                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : Color.secondary)
+                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : Color.primary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Frame zoom/crop for selected segment only (drag on canvas to pan)")
+                .help("Frame zoom/crop for selected segment only")
 
                 Menu {
                     ForEach([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
@@ -103,41 +108,43 @@ struct TimelineTrackView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         Image(systemName: "speedometer")
                         Text("\(Self.formatSpeed(layer.speed))×")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .monospacedDigit()
                     }
-                    .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.secondary)
+                    .foregroundStyle(abs(layer.speed - 1.0) > 1e-4 ? Color.cyan : Color.primary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Playback speed for selected segment only (0.25× slow-mo → 4× fast)")
+                .help("Playback speed for selected segment only")
+
+                Divider().frame(height: 12)
 
                 Button { model.duplicateLayer(layer.id) } label: {
                     Image(systemName: "plus.square.on.square")
                 }
-                .help("Duplicate layer")
+                .help("Duplicate segment")
                 Button { model.toggleReverse(layer.id) } label: {
                     Image(systemName: "arrow.left.arrow.right")
                         .foregroundStyle(layer.reversed ? Color.cyan : Color.secondary)
                 }
-                .help(layer.reversed ? "Play forward" : "Reverse layer")
+                .help(layer.reversed ? "Play forward" : "Reverse segment")
                 Button { model.deleteLayer(layer.id) } label: {
                     Image(systemName: "trash")
                 }
-                .help("Delete layer (⌫)")
-
-                Divider().frame(height: 10)
+                .help("Delete segment (⌫)")
             }
+
+            Spacer(minLength: 8)
 
             Button { model.workAreaEnabled.toggle() } label: {
                 Image(systemName: "arrowtriangle.left.and.line.vertical.and.arrowtriangle.right")
                     .foregroundStyle(model.workAreaEnabled ? Color.cyan : Color.secondary)
             }
-            .help("Work area — playback runs between the layers' first in and last out")
+            .help("Work area — limit playback & export to layers' span")
 
-            Divider().frame(height: 10)
+            Divider().frame(height: 12)
 
             Button { zoom = max(1, zoom / 1.5) } label: {
                 Image(systemName: "minus.magnifyingglass")
@@ -151,11 +158,11 @@ struct TimelineTrackView: View {
             .help("Zoom timeline in")
         }
         .buttonStyle(.plain)
-        .font(.system(size: 10))
+        .font(.system(size: 11))
         .foregroundStyle(.secondary)
-        .padding(4)
-        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
-        .padding(.trailing, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
     }
 
     // MARK: - Trim-to-playhead lane

@@ -18,6 +18,8 @@ struct MainView: View {
     /// while interacting, with a short linger after release (iOS ClipShot semantics).
     @State private var minimapVisible = false
     @State private var minimapHideTask: Task<Void, Never>?
+    /// Draft normalized rect when visually framing a single Timeline segment.
+    @State private var segmentDraftCrop = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
     /// Pop animation for the navigator — gentle, low overshoot.
     private let minimapSpring: Animation = .spring(response: 0.3, dampingFraction: 0.85)
 
@@ -26,7 +28,7 @@ struct MainView: View {
             VStack(spacing: 0) {
                 canvas
                 if let clip = model.selectedClip, !clip.loadFailed {
-                    ControlsView(model: model, clip: clip)
+                    ControlsView(model: model, clip: clip, segmentDraftCrop: $segmentDraftCrop)
                 }
                 FilmstripView(model: model)
             }
@@ -72,6 +74,7 @@ struct MainView: View {
                         visibleRect: ZoomMath.visibleRect(zoomState),
                         onWheel: { deltaY, anchor in
                             if model.activeTool == .timeline,
+                               !model.isFramingSegment,
                                let id = model.selectedLayerID,
                                let layer = clip.timelineLayers.first(where: { $0.id == id }) {
                                 let factor = deltaY > 0 ? 1.05 : (1.0 / 1.05)
@@ -88,6 +91,7 @@ struct MainView: View {
                         },
                         onPinch: { factor, anchor in
                             if model.activeTool == .timeline,
+                               !model.isFramingSegment,
                                let id = model.selectedLayerID,
                                let layer = clip.timelineLayers.first(where: { $0.id == id }) {
                                 let next = min(max(1.0, layer.zoom * factor), 4.0)
@@ -103,6 +107,7 @@ struct MainView: View {
                         },
                         onPan: { dxFrac, dyFrac in
                             if model.activeTool == .timeline,
+                               !model.isFramingSegment,
                                let id = model.selectedLayerID,
                                let layer = clip.timelineLayers.first(where: { $0.id == id }),
                                layer.zoom > 1.001 {
@@ -130,6 +135,17 @@ struct MainView: View {
                             aspect: clip.cropAspect.ratio ?? clip.rotatedAspect,
                             cropRect: Bindable(clip).cropRect,
                             onEditBegan: { model.recordUndo() }
+                        )
+                    }
+                    if model.activeTool == .timeline,
+                       model.isFramingSegment,
+                       let id = model.selectedLayerID,
+                       clip.timelineLayers.contains(where: { $0.id == id }) {
+                        CropOverlay(
+                            videoRect: EditMath.fit(aspect: clip.previewAspect, in: geo.size),
+                            aspect: clip.previewAspect,
+                            cropRect: $segmentDraftCrop,
+                            onEditBegan: {}
                         )
                     }
                     if model.activeTool == .marker {
@@ -258,6 +274,7 @@ private struct ControlsView: View {
     @State private var customWidth = "9"
     @State private var customHeight = "19"
     @FocusState private var ratioFieldFocused: Bool
+    @Binding var segmentDraftCrop: CGRect
 
     var body: some View {
         VStack(spacing: 10) {
@@ -485,40 +502,73 @@ private struct ControlsView: View {
         HStack(spacing: 8) {
             Image(systemName: "viewfinder")
                 .font(.caption)
-                .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
-            Text("Segment Zoom:")
+                .foregroundStyle(layer.zoom > 1.001 || model.isFramingSegment ? Color.orange : .secondary)
+            Text("Segment Frame:")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Slider(
-                value: Binding(
-                    get: { Double(layer.zoom) },
-                    set: { model.setLayerZoom(layer.id, zoom: CGFloat($0)) }
-                ),
-                in: 1.0...4.0,
-                step: 0.05
-            )
-            .frame(maxWidth: 160)
-            .controlSize(.small)
-            Text(String(format: "%.2f×", layer.zoom))
-                .font(.caption.monospacedDigit())
-                .frame(width: 44, alignment: .trailing)
-                .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
 
-            if layer.zoom > 1.001 {
-                Text("Drag video to pan · Scroll to zoom")
+            if model.isFramingSegment {
+                Text("Drag box / corners to frame this segment")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Button("Reset Zoom") {
-                    model.resetLayerZoom(layer.id)
+                Button("Cancel") {
+                    model.isFramingSegment = false
+                    model.refreshTimelinePreview()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .controlSize(.small)
+                Button("Apply Frame") {
+                    model.applySegmentCropRect(segmentDraftCrop, to: layer.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             } else {
-                Text("Applies only to the selected segment")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                Button {
+                    let z = max(1.0, layer.zoom)
+                    let size = 1.0 / z
+                    let half = size / 2
+                    let cx = min(max(layer.zoomCenter.x, half), 1.0 - half)
+                    let cy = min(max(layer.zoomCenter.y, half), 1.0 - half)
+                    if z <= 1.001 {
+                        segmentDraftCrop = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
+                    } else {
+                        segmentDraftCrop = CGRect(x: cx - half, y: cy - half, width: size, height: size)
+                    }
+                    model.isFramingSegment = true
+                    model.refreshTimelinePreview()
+                } label: {
+                    Label("Crop Box", systemImage: "crop")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Draw a visual crop box directly on the video for this segment only (keeps output ratio)")
+
+                Slider(
+                    value: Binding(
+                        get: { Double(layer.zoom) },
+                        set: { model.setLayerZoom(layer.id, zoom: CGFloat($0)) }
+                    ),
+                    in: 1.0...4.0,
+                    step: 0.05
+                )
+                .frame(maxWidth: 150)
+                .controlSize(.small)
+                Text(String(format: "%.2f×", layer.zoom))
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 42, alignment: .trailing)
+                    .foregroundStyle(layer.zoom > 1.001 ? Color.orange : .secondary)
+
                 Spacer()
+
+                if layer.zoom > 1.001 {
+                    Button("Reset") {
+                        model.resetLayerZoom(layer.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
             }
         }
         .padding(.vertical, 2)
