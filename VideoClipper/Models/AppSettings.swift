@@ -95,6 +95,20 @@ enum ExportQuality: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum DefaultExportMode: String, CaseIterable, Identifiable, Codable {
+    case workingCopy
+    case overwriteOriginal
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .workingCopy: "Save Working Copy"
+        case .overwriteOriginal: "Overwrite Original"
+        }
+    }
+}
+
 @Observable
 final class AppSettings {
     private enum Keys {
@@ -105,8 +119,10 @@ final class AppSettings {
         static let savedCustomRatios = "vc.savedCustomRatios"
         static let defaultCropAspect = "vc.defaultCropAspect"
         static let showAdvancedTools = "vc.showAdvancedTools"
+        static let autoPlayOnOpen = "vc.autoPlayOnOpen"
         static let exportScale = "vc.exportScale"
         static let exportQuality = "vc.exportQuality"
+        static let defaultExportMode = "vc.defaultExportMode"
         static let videoNamingMode = "vc.videoNamingMode"
         static let videoCustomPrefix = "vc.videoCustomPrefix"
         static let videoSaveDirPath = "vc.videoSaveDirectoryPath"
@@ -158,6 +174,15 @@ final class AppSettings {
     /// Hidden by default for a clean, minimal editor UI.
     var showAdvancedTools: Bool {
         didSet { defaults.set(showAdvancedTools, forKey: Keys.showAdvancedTools) }
+    }
+
+    /// Off by default so opening a video loads paused on the first frame until Play / Space.
+    var autoPlayOnOpen: Bool {
+        didSet { defaults.set(autoPlayOnOpen, forKey: Keys.autoPlayOnOpen) }
+    }
+
+    var defaultExportMode: DefaultExportMode {
+        didSet { defaults.set(defaultExportMode.rawValue, forKey: Keys.defaultExportMode) }
     }
 
     var exportScale: ExportScale {
@@ -214,6 +239,13 @@ final class AppSettings {
         self.frameSaveDirectoryPath = defaults.string(forKey: Keys.saveDirPath)
         self.frameApplyCrop = defaults.bool(forKey: Keys.applyCrop)
         self.showAdvancedTools = defaults.bool(forKey: Keys.showAdvancedTools)
+        self.autoPlayOnOpen = defaults.bool(forKey: Keys.autoPlayOnOpen)
+        if let raw = defaults.string(forKey: Keys.defaultExportMode),
+           let mode = DefaultExportMode(rawValue: raw) {
+            self.defaultExportMode = mode
+        } else {
+            self.defaultExportMode = .workingCopy
+        }
         if let raw = defaults.string(forKey: Keys.exportScale),
            let scale = ExportScale(rawValue: raw) {
             self.exportScale = scale

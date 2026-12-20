@@ -186,8 +186,13 @@ final class AppModel {
         player.isMuted = clip.isMuted
         applyPreviewComposition()
         seek(to: clip.trimStart)
-        player.play()
-        isPlaying = true
+        if settings.autoPlayOnOpen {
+            player.play()
+            isPlaying = true
+        } else {
+            player.pause()
+            isPlaying = false
+        }
         Task { await clip.loadStripThumbnails() }
     }
 
@@ -1106,8 +1111,11 @@ final class AppModel {
         showOverwriteOriginalAlert = true
     }
 
-    func confirmOverwriteOriginal() {
+    func confirmOverwriteOriginal(rememberForCmdS: Bool = false) {
         showOverwriteOriginalAlert = false
+        if rememberForCmdS {
+            settings.defaultExportMode = .overwriteOriginal
+        }
         guard let clip = selectedClip, canOverwriteOriginal(clip) else { return }
         performExport(clip, chooseDestination: false, overwriteOriginal: true)
     }
@@ -1221,10 +1229,20 @@ final class AppModel {
         export(clip, chooseDestination: chooseDestination)
     }
 
-    func export(_ clip: Clip, chooseDestination: Bool = false) {
+    func export(_ clip: Clip, chooseDestination: Bool = false, forceWorkingCopy: Bool = false) {
         guard clip.isLoaded, !clip.exportState.isExporting else { return }
         if !clip.hasActiveTimeline, !canExport(clip) {
             errorMessage = "No edits to export — trim, crop, rotate, mute, or pick an export scale first."
+            return
+        }
+        if !chooseDestination, !forceWorkingCopy, settings.defaultExportMode == .overwriteOriginal {
+            let ext = clip.url.pathExtension.lowercased()
+            if clip.proxyURL != nil || !["mp4", "m4v", "mov"].contains(ext) {
+                let label = ext.isEmpty ? "this file" : ".\(ext)"
+                errorMessage = "Cannot overwrite \(label) in place because export writes MP4/MOV. Use Export As… instead."
+                return
+            }
+            performExport(clip, chooseDestination: false, overwriteOriginal: true)
             return
         }
         if !chooseDestination, clip.workingOutputURL == nil, !settings.exportSettingsConfirmed {

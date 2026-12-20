@@ -63,10 +63,13 @@ struct MainView: View {
             "Overwrite Original Video?",
             isPresented: Bindable(model).showOverwriteOriginalAlert
         ) {
-            Button("Cancel", role: .cancel) {}
-            Button("Overwrite Original", role: .destructive) {
-                model.confirmOverwriteOriginal()
+            Button("Overwrite Once", role: .destructive) {
+                model.confirmOverwriteOriginal(rememberForCmdS: false)
             }
+            Button("Overwrite & Remember for ⌘S", role: .destructive) {
+                model.confirmOverwriteOriginal(rememberForCmdS: true)
+            }
+            Button("Cancel", role: .cancel) {}
         } message: {
             let name = model.selectedClip?.url.lastPathComponent ?? "this video"
             Text("This will permanently replace \"\(name)\" with the exported edits. Re-encoding cannot be undone after closing.")
@@ -471,9 +474,10 @@ private struct ControlsView: View {
                 }
 
                 Menu {
-                    Button(clip.workingOutputURL != nil ? "Update Working Copy (⌘S)" : "Save Working Copy (⌘S)") {
-                        model.exportSelected()
+                    Button(clip.workingOutputURL != nil ? "Update Working Copy" : "Save Working Copy") {
+                        model.export(clip, chooseDestination: false, forceWorkingCopy: true)
                     }
+                    .disabled(!model.canExport(clip))
                     Button("Export As… (⇧⌘S)") {
                         model.exportSelected(chooseDestination: true)
                     }
@@ -484,6 +488,15 @@ private struct ControlsView: View {
                             set: { _ in model.toggleRemoveAudioOnExport() }
                         )
                     )
+                    Divider()
+                    Picker(
+                        "Default ⌘S",
+                        selection: Bindable(model.settings).defaultExportMode
+                    ) {
+                        ForEach(DefaultExportMode.allCases) { mode in
+                            Text("⌘S: \(mode.label)").tag(mode)
+                        }
+                    }
                     Divider()
                     Button("Overwrite Original…", role: .destructive) {
                         model.requestOverwriteOriginal()
@@ -506,7 +519,11 @@ private struct ControlsView: View {
                         }
                     }
                 } label: {
-                    Text(clip.workingOutputURL != nil ? "Update Copy" : "Export")
+                    if model.settings.defaultExportMode == .overwriteOriginal {
+                        Text("Overwrite")
+                    } else {
+                        Text(clip.workingOutputURL != nil ? "Update Copy" : "Export")
+                    }
                 } primaryAction: {
                     model.exportSelected()
                 }
@@ -523,9 +540,11 @@ private struct ControlsView: View {
                 .help(
                     (model.isLosslessExport(clip) ? "⚡ Instant lossless copy (no re-encode). " : "Re-encodes video (crop/scale/timeline active). ")
                     + (clip.removeAudioOnExport ? "Audio will be removed on export. " : "")
-                    + (clip.workingOutputURL.map {
-                        "Update working copy \($0.lastPathComponent) (⌘S). Open menu for Export As… or Overwrite Original…"
-                    } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…")
+                    + (model.settings.defaultExportMode == .overwriteOriginal
+                        ? "⌘S overwrites the original file directly (change in Export ▾ or ⚙)."
+                        : (clip.workingOutputURL.map {
+                            "Update working copy \($0.lastPathComponent) (⌘S). Open menu for Export As… or Overwrite Original…"
+                        } ?? "Save a working copy (⌘S). Open menu for Export As… or Overwrite Original…"))
                 )
             }
         }
@@ -1016,10 +1035,19 @@ private struct CaptureSettingsPopover: View {
                 }
             }
 
+            Picker("Default ⌘S mode", selection: $settings.defaultExportMode) {
+                ForEach(DefaultExportMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
             Toggle("Remember choice (don't ask on first export)", isOn: $settings.exportSettingsConfirmed)
                 .font(.callout)
 
             Divider()
+
+            Toggle("Auto-play video on open", isOn: $settings.autoPlayOnOpen)
+                .font(.callout)
 
             Toggle("Show Advanced Tools (Mark)", isOn: $settings.showAdvancedTools)
                 .font(.callout)

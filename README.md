@@ -24,7 +24,8 @@ Forked from [tolkokolom/VideoClipper](https://github.com/tolkokolom/VideoClipper
 
 - **Zero heavy IDE requirement** — builds locally with macOS Command Line Tools (`swiftc`) in ~25s; no Xcode or `xcodegen` needed.
 - **No bundled FFmpeg** — stays `~3.1 MB` by calling a local `ffmpeg` binary only when needed for non-native containers or CRF compression.
-- **Non-destructive by default** — original videos stay untouched on `⌘S` (updates one remembered working copy atomically), or explicitly choose **Export ▾ → Overwrite Original…** (with confirmation) to replace native `.mp4`/`.mov`/`.m4v` files in place.
+- **Non-destructive by default** — original videos stay untouched on `⌘S` (updates one remembered working copy atomically). If you batch-edit and want `⌘S` to overwrite originals directly, switch **Default `⌘S`** to `Overwrite Original` in **Export ▾** or **`⚙`** (or choose **Overwrite & Remember for `⌘S`** on the confirmation dialog).
+- **Calm open behavior** — videos open paused on the first frame and muted by default; press `Space` to play and `M` to hear preview audio.
 
 ---
 
