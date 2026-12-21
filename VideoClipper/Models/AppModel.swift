@@ -1087,7 +1087,11 @@ final class AppModel {
         guard let clip = selectedClip else { return }
         recordUndo()
         clip.cropAspect = aspect
-        clip.cropRect = Self.fittedCrop(aspect: aspect, in: clip)
+        // Keep the current crop box when switching to Free so users can widen/heighten
+        // any existing framing without starting over.
+        if aspect != .freeform {
+            clip.cropRect = Self.fittedCrop(aspect: aspect, in: clip)
+        }
     }
 
     /// Commits the staged crop to the live preview and exits Crop mode (Photo2Mac-style).

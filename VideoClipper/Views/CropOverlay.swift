@@ -3,9 +3,10 @@
 //  VideoClipper
 //
 //  Mac-native crop interaction (replaces ClipShot's pinch-to-frame): a draggable crop
-//  rectangle with corner resize handles, drawn over the displayed video. The crop rect
-//  binding is normalized (0…1, top-left origin) in the displayed post-rotation frame —
-//  the exporter's coordinate space — and the aspect is locked to the chosen preset.
+//  rectangle with corner handles (and edge handles in Free mode), drawn over the
+//  displayed video. The crop rect binding is normalized (0…1, top-left origin) in
+//  the displayed post-rotation frame — the exporter's coordinate space. When `aspect`
+//  is nil, edges and corners resize freely in any direction.
 //
 
 import SwiftUI
@@ -13,8 +14,8 @@ import SwiftUI
 struct CropOverlay: View {
     /// The displayed video's rect in this view's coordinate space.
     let videoRect: CGRect
-    /// Locked aspect (w/h) in real display proportions.
-    let aspect: CGFloat
+    /// Locked aspect (w/h) in real display proportions, or nil for unconstrained freeform crop.
+    let aspect: CGFloat?
     @Binding var cropRect: CGRect
     /// Fired once per move/resize drag, before its first change — the undo hook
     /// (crop drags mutate the binding directly).
@@ -53,6 +54,25 @@ struct CropOverlay: View {
                 .frame(width: displayCrop.width, height: displayCrop.height)
                 .position(x: displayCrop.midX, y: displayCrop.midY)
                 .gesture(moveGesture)
+
+            if aspect == nil {
+                ForEach(Edge.allCases, id: \.self) { edge in
+                    let point = edge.point(of: displayCrop)
+                    let isHorizontal = edge.isHorizontal
+                    let visualW: CGFloat = isHorizontal ? 24 : 5
+                    let visualH: CGFloat = isHorizontal ? 5 : 24
+                    let hitW: CGFloat = isHorizontal ? max(24, displayCrop.width - handleHitSize) : handleHitSize
+                    let hitH: CGFloat = isHorizontal ? handleHitSize : max(24, displayCrop.height - handleHitSize)
+                    Capsule()
+                        .fill(.white)
+                        .frame(width: visualW, height: visualH)
+                        .shadow(radius: 1.5)
+                        .frame(width: hitW, height: hitH)
+                        .contentShape(.rect)
+                        .position(point)
+                        .gesture(edgeResizeGesture(edge: edge))
+                }
+            }
 
             ForEach(Corner.allCases, id: \.self) { corner in
                 let point = corner.point(of: displayCrop)
@@ -131,6 +151,55 @@ struct CropOverlay: View {
         var growsDown: Bool { self == .bottomLeading || self == .bottomTrailing }
     }
 
+    private enum Edge: CaseIterable {
+        case top, bottom, leading, trailing
+
+        var isHorizontal: Bool { self == .top || self == .bottom }
+
+        func point(of rect: CGRect) -> CGPoint {
+            switch self {
+            case .top: CGPoint(x: rect.midX, y: rect.minY)
+            case .bottom: CGPoint(x: rect.midX, y: rect.maxY)
+            case .leading: CGPoint(x: rect.minX, y: rect.midY)
+            case .trailing: CGPoint(x: rect.maxX, y: rect.midY)
+            }
+        }
+    }
+
+    private func edgeResizeGesture(edge: Edge) -> some Gesture {
+        DragGesture(coordinateSpace: .local)
+            .onChanged { value in
+                if dragStart == nil { onEditBegan() }
+                let start = dragStart ?? displayCrop
+                dragStart = start
+                var next = start
+                let clampedX = min(max(value.location.x, videoRect.minX), videoRect.maxX)
+                let clampedY = min(max(value.location.y, videoRect.minY), videoRect.maxY)
+                switch edge {
+                case .leading:
+                    let maxX = start.maxX - min(minSide, start.width)
+                    let newMinX = min(clampedX, maxX)
+                    next.origin.x = newMinX
+                    next.size.width = start.maxX - newMinX
+                case .trailing:
+                    let minX = start.minX + min(minSide, videoRect.maxX - start.minX)
+                    let newMaxX = max(clampedX, minX)
+                    next.size.width = newMaxX - start.minX
+                case .top:
+                    let maxY = start.maxY - min(minSide, start.height)
+                    let newMinY = min(clampedY, maxY)
+                    next.origin.y = newMinY
+                    next.size.height = start.maxY - newMinY
+                case .bottom:
+                    let minY = start.minY + min(minSide, videoRect.maxY - start.minY)
+                    let newMaxY = max(clampedY, minY)
+                    next.size.height = newMaxY - start.minY
+                }
+                commit(next)
+            }
+            .onEnded { _ in dragStart = nil }
+    }
+
     private func resizeGesture(corner: Corner) -> some Gesture {
         DragGesture(coordinateSpace: .local)
             .onChanged { value in
@@ -139,20 +208,27 @@ struct CropOverlay: View {
                 dragStart = start
                 let anchor = corner.anchor(of: start)
 
-                // Span from the anchor to the mouse, projected onto the locked aspect:
-                // the dominant axis wins so the corner tracks the cursor naturally.
-                let spanW = abs(value.location.x - anchor.x)
-                let spanH = abs(value.location.y - anchor.y)
-                var width = max(spanW, spanH * aspect)
-
-                // Clamp within the video frame (in the direction this corner grows)
-                // and to a usable minimum.
                 let maxW = corner.growsTrailing ? videoRect.maxX - anchor.x : anchor.x - videoRect.minX
                 let maxH = corner.growsDown ? videoRect.maxY - anchor.y : anchor.y - videoRect.minY
-                let maxAllowedW = max(0, min(maxW, maxH * aspect))
-                width = min(width, maxAllowedW)
-                width = max(width, min(minSide, maxAllowedW))
-                let height = width / aspect
+
+                let width: CGFloat
+                let height: CGFloat
+                if let aspect, aspect > 0 {
+                    // Span from the anchor to the mouse, projected onto the locked aspect:
+                    // the dominant axis wins so the corner tracks the cursor naturally.
+                    let spanW = abs(value.location.x - anchor.x)
+                    let spanH = abs(value.location.y - anchor.y)
+                    let rawW = max(spanW, spanH * aspect)
+                    let maxAllowedW = max(0, min(maxW, maxH * aspect))
+                    width = max(min(rawW, maxAllowedW), min(minSide, maxAllowedW))
+                    height = width / aspect
+                } else {
+                    // Freeform: width and height track the cursor independently.
+                    let rawW = corner.growsTrailing ? value.location.x - anchor.x : anchor.x - value.location.x
+                    let rawH = corner.growsDown ? value.location.y - anchor.y : anchor.y - value.location.y
+                    width = max(min(rawW, maxW), min(minSide, maxW))
+                    height = max(min(rawH, maxH), min(minSide, maxH))
+                }
 
                 let resized = CGRect(
                     x: corner.growsTrailing ? anchor.x : anchor.x - width,

@@ -147,7 +147,7 @@ struct MainView: View {
                     if model.activeTool == .crop {
                         CropOverlay(
                             videoRect: EditMath.fit(aspect: clip.rotatedAspect, in: geo.size),
-                            aspect: clip.cropAspect.ratio ?? clip.rotatedAspect,
+                            aspect: clip.cropAspect == .freeform ? nil : (clip.cropAspect.ratio ?? clip.rotatedAspect),
                             cropRect: Bindable(clip).cropRect,
                             onEditBegan: { model.recordUndo() }
                         )
@@ -157,7 +157,7 @@ struct MainView: View {
                        let id = model.selectedLayerID,
                        clip.timelineLayers.contains(where: { $0.id == id }) {
                         let videoAspect = model.isFramingFullSource ? clip.rotatedAspect : clip.previewAspect
-                        let lockedRatio = clip.cropAspect.ratio ?? clip.previewAspect
+                        let lockedRatio: CGFloat? = clip.cropAspect == .freeform ? nil : (clip.cropAspect.ratio ?? clip.previewAspect)
                         CropOverlay(
                             videoRect: EditMath.fit(aspect: videoAspect, in: geo.size),
                             aspect: lockedRatio,

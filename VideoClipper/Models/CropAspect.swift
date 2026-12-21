@@ -9,6 +9,7 @@ import CoreGraphics
 import Foundation
 
 enum CropAspect: Hashable, Identifiable, Codable, Sendable {
+    case freeform
     case original
     case square
     case vertical
@@ -21,13 +22,13 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
     case custom(width: Double, height: Double)
 
     static let builtInPresets: [CropAspect] = [
-        .original, .square, .vertical, .nineEighteen, .nineNineteen,
+        .freeform, .original, .square, .vertical, .nineEighteen, .nineNineteen,
         .nineNineteenFive, .nineTwenty, .landscape, .portrait,
     ]
 
     /// Shown directly in the crop bar to keep the toolbar uncluttered.
     static let primaryPresets: [CropAspect] = [
-        .original, .vertical, .nineNineteen, .square,
+        .freeform, .original, .vertical, .nineNineteen, .square,
     ]
 
     /// Tucked under the "More ▾" menu in the crop bar.
@@ -41,6 +42,7 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
 
     var id: String {
         switch self {
+        case .freeform: "free"
         case .original: "original"
         case .square: "1:1"
         case .vertical: "9:16"
@@ -56,6 +58,7 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
 
     var label: String {
         switch self {
+        case .freeform: "Free"
         case .original: "Original"
         case .square: "1:1"
         case .vertical: "9:16"
@@ -71,7 +74,7 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
 
     var dimensions: (width: Double, height: Double)? {
         switch self {
-        case .original: nil
+        case .freeform, .original: nil
         case .square: (1, 1)
         case .vertical: (9, 16)
         case .nineEighteen: (9, 18)
@@ -94,6 +97,7 @@ enum CropAspect: Hashable, Identifiable, Codable, Sendable {
     /// for numeric presets and custom ratios.
     var rotated: CropAspect {
         switch self {
+        case .freeform: .freeform
         case .original: .original
         case .square: .square
         case .vertical: .landscape
