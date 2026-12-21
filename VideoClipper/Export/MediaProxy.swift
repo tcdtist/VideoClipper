@@ -149,8 +149,59 @@ nonisolated enum MediaProxy {
         return temp
     }
 
+    /// Instant lossless stream-copy fallback when `AVAssetExportPresetPassthrough` fails
+    /// (e.g. `Invalid sample cursor`). Deliberately omits `-avoid_negative_ts make_zero`
+    /// so ffmpeg writes an MP4/MOV `elst` edit list for frame-accurate start cuts with
+    /// zero re-encoding and zero CPU fan spin.
+    static func exportLosslessCopyWithFFmpeg(
+        sourceURL: URL,
+        timeRange: CMTimeRange?,
+        muteAudio: Bool,
+        outputExtension: String = "mp4"
+    ) async throws -> URL {
+        guard let ffmpeg = findFFmpeg() else {
+            let ext = sourceURL.pathExtension.isEmpty ? "video" : sourceURL.pathExtension.lowercased()
+            throw MediaProxyError.ffmpegNotFound(ext)
+        }
+
+        let fm = FileManager.default
+        let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
+        let token = UUID().uuidString
+        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperCopy-\(token).\(ext)")
+        let errLog = fm.temporaryDirectory.appendingPathComponent("VideoClipperCopy-\(token).log")
+        try? fm.removeItem(at: temp)
+        try? fm.removeItem(at: errLog)
+        fm.createFile(atPath: errLog.path, contents: nil)
+        defer { try? fm.removeItem(at: errLog) }
+
+        var args: [String] = ["-hide_banner", "-loglevel", "error", "-y"]
+        if let timeRange, timeRange.start.seconds > 0.005 {
+            args.append(contentsOf: ["-ss", String(format: "%.6f", max(0, timeRange.start.seconds))])
+        }
+        args.append(contentsOf: ["-i", sourceURL.path])
+        if let timeRange {
+            let assetDuration = (try? await AVURLAsset(url: sourceURL).load(.duration).seconds) ?? 0
+            let coversEnd = assetDuration > 0 && timeRange.end.seconds >= assetDuration - 0.05
+            if !coversEnd, timeRange.duration.seconds > 0.01 {
+                args.append(contentsOf: ["-t", String(format: "%.6f", timeRange.duration.seconds)])
+            }
+        }
+        args.append(contentsOf: ["-map", "0:v:0"])
+        if muteAudio {
+            args.append("-an")
+        } else {
+            args.append(contentsOf: ["-map", "0:a:0?"])
+        }
+        args.append(contentsOf: ["-c", "copy", "-movflags", "+faststart", temp.path])
+
+        try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
+        return temp
+    }
+
     /// Direct ffmpeg export fallback used when AVFoundation throws errors such as
     /// `Invalid sample cursor` on unusual MP4/MOV timestamp or edit-list layouts.
+    /// Prefers hardware VideoToolbox encoding (`~50%` single-core load, quiet fan)
+    /// and falls back to software libx264/libx265 if hardware encoding fails.
     static func exportWithFFmpeg(
         sourceURL: URL,
         timeRange: CMTimeRange,
@@ -179,26 +230,28 @@ nonisolated enum MediaProxy {
 
         let startSec = max(0, timeRange.start.seconds)
         let durSec = max(0, timeRange.duration.seconds)
+        let assetDuration = (try? await AVURLAsset(url: sourceURL).load(.duration).seconds) ?? 0
+        let coversEnd = assetDuration > 0 && timeRange.end.seconds >= assetDuration - 0.05
 
-        var args: [String] = [
-            "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-y",
+        var baseArgs: [String] = [
+            "-hide_banner", "-loglevel", "error", "-y",
         ]
         // Fast coarse input seek + accurate output seek avoids long scans on big files.
         let coarseSeek = max(0, startSec - 2.0)
         let fineSeek = startSec - coarseSeek
         if coarseSeek > 0.05 {
-            args.append(contentsOf: ["-ss", String(format: "%.6f", coarseSeek)])
+            baseArgs.append(contentsOf: ["-ss", String(format: "%.6f", coarseSeek)])
         }
-        args.append(contentsOf: ["-i", sourceURL.path])
+        baseArgs.append(contentsOf: ["-i", sourceURL.path])
         if fineSeek > 0.001 {
-            args.append(contentsOf: ["-ss", String(format: "%.6f", fineSeek)])
+            baseArgs.append(contentsOf: ["-ss", String(format: "%.6f", fineSeek)])
         }
-        if durSec > 0.01 {
-            args.append(contentsOf: ["-t", String(format: "%.6f", durSec)])
+        if !coversEnd, durSec > 0.01 {
+            baseArgs.append(contentsOf: ["-t", String(format: "%.6f", durSec)])
         }
-        args.append(contentsOf: ["-map", "0:v:0"])
+        baseArgs.append(contentsOf: ["-map", "0:v:0"])
         if !muteAudio {
-            args.append(contentsOf: ["-map", "0:a:0?"])
+            baseArgs.append(contentsOf: ["-map", "0:a:0?"])
         }
 
         var filters: [String] = []
@@ -234,12 +287,21 @@ nonisolated enum MediaProxy {
             }
         }
         filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
-        args.append(contentsOf: ["-vf", filters.joined(separator: ",")])
+        baseArgs.append(contentsOf: ["-vf", filters.joined(separator: ",")])
 
-        appendCodecArgs(to: &args, quality: quality, muteAudio: muteAudio)
-        args.append(contentsOf: ["-avoid_negative_ts", "make_zero", "-movflags", "+faststart", temp.path])
+        // Try quiet Apple Silicon hardware encoding first.
+        var hwArgs = baseArgs
+        appendHardwareCodecArgs(to: &hwArgs, quality: quality, muteAudio: muteAudio)
+        hwArgs.append(contentsOf: ["-movflags", "+faststart", temp.path])
+        if (try? await runFFmpeg(ffmpeg: ffmpeg, args: hwArgs, outputURL: temp, errLog: errLog)) != nil {
+            return temp
+        }
 
-        try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
+        // Software fallback if VideoToolbox declines an unusual stream.
+        var swArgs = baseArgs
+        appendCodecArgs(to: &swArgs, quality: quality, muteAudio: muteAudio)
+        swArgs.append(contentsOf: ["-movflags", "+faststart", temp.path])
+        try await runFFmpeg(ffmpeg: ffmpeg, args: swArgs, outputURL: temp, errLog: errLog)
         return temp
     }
 
@@ -286,6 +348,24 @@ nonisolated enum MediaProxy {
             } catch {
                 continuation.resume(returning: nil)
             }
+        }
+    }
+
+    private static func appendHardwareCodecArgs(to args: inout [String], quality: ExportQuality, muteAudio: Bool) {
+        switch quality {
+        case .h264Balanced:
+            args.append(contentsOf: ["-c:v", "h264_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p"])
+        case .h264Compact:
+            args.append(contentsOf: ["-c:v", "h264_videotoolbox", "-q:v", "55", "-pix_fmt", "yuv420p"])
+        case .hevcCompact:
+            args.append(contentsOf: ["-c:v", "hevc_videotoolbox", "-q:v", "60", "-pix_fmt", "yuv420p", "-tag:v", "hvc1"])
+        case .h264Highest:
+            args.append(contentsOf: ["-c:v", "h264_videotoolbox", "-q:v", "80", "-pix_fmt", "yuv420p"])
+        }
+        if muteAudio {
+            args.append("-an")
+        } else {
+            args.append(contentsOf: ["-c:a", "aac", "-b:a", "128k"])
         }
     }
 

@@ -72,9 +72,32 @@ nonisolated enum ClipEditExporter {
                 AppLog.export.info("export: lossless fast-path succeeded (trim=\(!coversFullClip, privacy: .public), quarters=\(quarters, privacy: .public), mute=\(muteAudio, privacy: .public))")
                 return url
             } catch {
-                // Passthrough can fail for unusual codecs/containers (e.g. Invalid sample cursor) —
-                // fall through to standard re-encode / ffmpeg fallback so the save still succeeds.
-                AppLog.export.error("export: lossless fast-path failed (\(error.localizedDescription, privacy: .public)); re-encoding")
+                AppLog.export.error("export: AVFoundation passthrough failed (\(error.localizedDescription, privacy: .public)); trying ffmpeg stream copy")
+            }
+
+            // Tier 1b: Instant zero-fan ffmpeg stream copy with MP4/MOV edit list
+            // (fixes `Invalid sample cursor` WITHOUT re-encoding the entire video!).
+            if quarters == 0, MediaProxy.findFFmpeg() != nil {
+                do {
+                    let copied = try await MediaProxy.exportLosslessCopyWithFFmpeg(
+                        sourceURL: sourceURL,
+                        timeRange: coversFullClip ? nil : safeTrimRange,
+                        muteAudio: muteAudio,
+                        outputExtension: targetExt
+                    )
+                    let copiedAsset = AVURLAsset(url: copied)
+                    let playable = (try? await copiedAsset.load(.isPlayable)) ?? false
+                    let copiedDur = (try? await copiedAsset.load(.duration).seconds) ?? 0
+                    let expectedDur = coversFullClip ? assetDuration.seconds : safeTrimRange.duration.seconds
+                    if playable, expectedDur <= 0 || abs(copiedDur - expectedDur) <= max(1.5, expectedDur * 0.05) {
+                        AppLog.export.info("export: ffmpeg lossless copy succeeded (dur=\(copiedDur, format: .fixed(precision: 2))s)")
+                        return copied
+                    }
+                    try? FileManager.default.removeItem(at: copied)
+                    AppLog.export.error("export: ffmpeg lossless copy failed sanity check (playable=\(playable, privacy: .public), dur=\(copiedDur, format: .fixed(precision: 2))s vs expected=\(expectedDur, format: .fixed(precision: 2))s); re-encoding")
+                } catch {
+                    AppLog.export.error("export: ffmpeg lossless copy failed (\(error.localizedDescription, privacy: .public)); re-encoding")
+                }
             }
         }
 

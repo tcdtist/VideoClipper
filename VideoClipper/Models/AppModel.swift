@@ -1329,7 +1329,8 @@ final class AppModel {
                     lockedAspect: lockedAspect, quality: quality,
                     preferredOutputExtension: preferredExt)
                 if overwriteOriginal {
-                    try await self.finishOverwriteOriginal(clip, temp: temp)
+                    try await self.finishOverwriteOriginal(
+                        clip, temp: temp, expectedDuration: range.duration.seconds)
                     return
                 }
                 guard let (destination, isOverwrite) = self.resolveDestination(
@@ -1379,7 +1380,9 @@ final class AppModel {
                     rotationQuarters: quarters, cropRect: crop, range: range,
                     muteAudio: muteAudio, quality: quality)
                 if overwriteOriginal {
-                    try await self.finishOverwriteOriginal(clip, temp: temp)
+                    let expected = range.map { $0.end - $0.start }
+                    try await self.finishOverwriteOriginal(
+                        clip, temp: temp, expectedDuration: expected)
                     return
                 }
                 guard let (destination, isOverwrite) = self.resolveDestination(
@@ -1405,7 +1408,34 @@ final class AppModel {
 
     /// Atomically replaces `clip.url` with the freshly exported file, then resets
     /// staged edits and reloads playback so edits are never double-applied.
-    private func finishOverwriteOriginal(_ clip: Clip, temp: URL) async throws {
+    /// Aborts safely if the exported file is unplayable or unexpectedly truncated.
+    private func finishOverwriteOriginal(_ clip: Clip, temp: URL, expectedDuration: Double? = nil) async throws {
+        let outAsset = AVURLAsset(url: temp)
+        let playable = (try? await outAsset.load(.isPlayable)) ?? false
+        guard playable else {
+            try? FileManager.default.removeItem(at: temp)
+            throw NSError(
+                domain: "VideoClipper.Export",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Exported video wasn't playable — original file left untouched."]
+            )
+        }
+        if let expectedDuration, expectedDuration > 1.0 {
+            let actual = (try? await outAsset.load(.duration).seconds) ?? 0
+            let tolerance = max(2.0, expectedDuration * 0.08)
+            if actual < expectedDuration - tolerance {
+                try? FileManager.default.removeItem(at: temp)
+                throw NSError(
+                    domain: "VideoClipper.Export",
+                    code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: String(
+                        format: "Export stopped early (%.1fs vs expected %.1fs) — original file left untouched.",
+                        actual, expectedDuration
+                    )]
+                )
+            }
+        }
+
         let isSelected = (selectedClipID == clip.id)
         if isSelected {
             player.pause()
