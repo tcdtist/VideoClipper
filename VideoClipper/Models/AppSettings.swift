@@ -124,6 +124,7 @@ final class AppSettings {
         static let exportScale = "vc.exportScale"
         static let exportQuality = "vc.exportQuality"
         static let defaultExportMode = "vc.defaultExportMode"
+        static let moveOriginalToTrashOnOverwrite = "vc.moveOriginalToTrashOnOverwrite"
         static let videoNamingMode = "vc.videoNamingMode"
         static let videoCustomPrefix = "vc.videoCustomPrefix"
         static let videoSaveDirPath = "vc.videoSaveDirectoryPath"
@@ -194,6 +195,12 @@ final class AppSettings {
         didSet { defaults.set(defaultExportMode.rawValue, forKey: Keys.defaultExportMode) }
     }
 
+    /// On by default: keeps a safety copy of the replaced original in macOS Trash
+    /// whenever Overwrite Original runs, so an unexpected result can always be recovered.
+    var moveOriginalToTrashOnOverwrite: Bool {
+        didSet { defaults.set(moveOriginalToTrashOnOverwrite, forKey: Keys.moveOriginalToTrashOnOverwrite) }
+    }
+
     var exportScale: ExportScale {
         didSet { defaults.set(exportScale.rawValue, forKey: Keys.exportScale) }
     }
@@ -256,6 +263,11 @@ final class AppSettings {
             self.defaultExportMode = mode
         } else {
             self.defaultExportMode = .workingCopy
+        }
+        if defaults.object(forKey: Keys.moveOriginalToTrashOnOverwrite) != nil {
+            self.moveOriginalToTrashOnOverwrite = defaults.bool(forKey: Keys.moveOriginalToTrashOnOverwrite)
+        } else {
+            self.moveOriginalToTrashOnOverwrite = true
         }
         if let raw = defaults.string(forKey: Keys.exportScale),
            let scale = ExportScale(rawValue: raw) {

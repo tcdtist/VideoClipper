@@ -1162,6 +1162,9 @@ private struct CaptureSettingsPopover: View {
                 }
             }
 
+            Toggle("Move replaced original to Trash", isOn: $settings.moveOriginalToTrashOnOverwrite)
+                .font(.callout)
+
             Toggle("Remember choice (don't ask on first export)", isOn: $settings.exportSettingsConfirmed)
                 .font(.callout)
 

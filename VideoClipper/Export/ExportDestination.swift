@@ -81,7 +81,8 @@ nonisolated enum ExportDestination {
         _ tempURL: URL,
         at destination: URL,
         protecting protectURL: URL? = nil,
-        allowOverwrite: Bool = false
+        allowOverwrite: Bool = false,
+        moveReplacedToTrash: Bool = false
     ) throws {
         if let protectURL,
            destination.standardizedFileURL == protectURL.standardizedFileURL {
@@ -92,9 +93,26 @@ nonisolated enum ExportDestination {
             )
         }
         let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let parentDir = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
         if fm.fileExists(atPath: destination.path) && allowOverwrite {
+            if moveReplacedToTrash {
+                let backupName = ".vc-orig-\(UUID().uuidString.prefix(8))-\(destination.lastPathComponent)"
+                let backupURL = parentDir.appendingPathComponent(backupName)
+                if (try? fm.replaceItemAt(
+                    destination,
+                    withItemAt: tempURL,
+                    backupItemName: backupName,
+                    options: [.withoutDeletingBackupItem]
+                )) != nil {
+                    if fm.fileExists(atPath: backupURL.path) {
+                        // Rename back to a clean filename inside Trash if possible, or move directly.
+                        try? fm.trashItem(at: backupURL, resultingItemURL: nil)
+                    }
+                    return
+                }
+            }
             if (try? fm.replaceItemAt(destination, withItemAt: tempURL)) != nil {
                 return
             }

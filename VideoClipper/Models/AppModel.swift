@@ -1445,7 +1445,8 @@ final class AppModel {
         try ExportDestination.place(
             temp, at: clip.url,
             protecting: nil,
-            allowOverwrite: true
+            allowOverwrite: true,
+            moveReplacedToTrash: settings.moveOriginalToTrashOnOverwrite
         )
         await clip.reloadFromDisk()
         clip.exportState = .done(clip.url)
