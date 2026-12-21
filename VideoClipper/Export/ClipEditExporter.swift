@@ -149,12 +149,22 @@ nonisolated enum ClipEditExporter {
                 .appendingPathComponent("VideoClipperEdit-\(UUID().uuidString).\(targetExt)")
             try? FileManager.default.removeItem(at: outputURL)
 
-            try await exportSession.export(to: outputURL, as: targetFileType)
-
-            if let compressed = try await MediaProxy.compressMP4(
-                inputURL: outputURL, quality: quality, muteAudio: muteAudio, outputExtension: targetExt) {
+            do {
+                try await exportSession.export(to: outputURL, as: targetFileType)
+            } catch {
                 try? FileManager.default.removeItem(at: outputURL)
-                return compressed
+                throw error
+            }
+
+            do {
+                if let compressed = try await MediaProxy.compressMP4(
+                    inputURL: outputURL, quality: quality, muteAudio: muteAudio, outputExtension: targetExt) {
+                    try? FileManager.default.removeItem(at: outputURL)
+                    return compressed
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw error
             }
             return outputURL
         } catch {

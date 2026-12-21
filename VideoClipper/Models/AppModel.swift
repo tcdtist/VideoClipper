@@ -101,6 +101,12 @@ final class AppModel {
                 self?.playbackTick(time.seconds)
             }
         }
+        Task.detached(priority: .utility) {
+            let removed = MediaProxy.cleanupStaleTempFiles(maxExportAge: 60)
+            if removed > 0 {
+                AppLog.export.info("cleanup: removed \(removed, privacy: .public) stale temp file(s)")
+            }
+        }
     }
 
     // MARK: - Bin
@@ -1321,6 +1327,7 @@ final class AppModel {
         let srcExt = clip.url.pathExtension.lowercased()
         let preferredExt = (overwriteOriginal && srcExt == "mov") ? "mov" : "mp4"
         Task {
+            var pendingTemp: URL?
             do {
                 let temp = try await ClipEditExporter.export(
                     sourceURL: clip.mediaURL, timeRange: range,
@@ -1328,7 +1335,9 @@ final class AppModel {
                     muteAudio: muteAudio, outputShortEdge: outputShortEdge,
                     lockedAspect: lockedAspect, quality: quality,
                     preferredOutputExtension: preferredExt)
+                pendingTemp = temp
                 if overwriteOriginal {
+                    pendingTemp = nil
                     try await self.finishOverwriteOriginal(
                         clip, temp: temp, expectedDuration: range.duration.seconds)
                     return
@@ -1336,6 +1345,7 @@ final class AppModel {
                 guard let (destination, isOverwrite) = self.resolveDestination(
                     for: clip, produced: temp, choose: chooseDestination) else {
                     try? FileManager.default.removeItem(at: temp)
+                    pendingTemp = nil
                     clip.exportState = .idle
                     return
                 }
@@ -1345,6 +1355,7 @@ final class AppModel {
                     protecting: clip.url,
                     allowOverwrite: isOverwrite
                 )
+                pendingTemp = nil
                 // If container extension changed (.mov ↔ .mp4) on an update, drop old copy.
                 if isOverwrite, let previousURL,
                    previousURL.standardizedFileURL != destination.standardizedFileURL,
@@ -1355,6 +1366,9 @@ final class AppModel {
                 clip.exportState = .done(destination)
                 AppLog.export.info("exported \(clip.url.lastPathComponent, privacy: .public) → \(destination.lastPathComponent, privacy: .public) overwrite=\(isOverwrite, privacy: .public)")
             } catch {
+                if let pendingTemp {
+                    try? FileManager.default.removeItem(at: pendingTemp)
+                }
                 clip.exportState = .failed(error.localizedDescription)
                 self.errorMessage = "Couldn't export: \(error.localizedDescription)"
             }

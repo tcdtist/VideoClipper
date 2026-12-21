@@ -65,6 +65,72 @@ nonisolated enum MediaProxy {
             .appendingPathComponent("VideoClipperProxy-\(hash).mp4")
     }
 
+    /// Removes orphaned temporary export intermediates and stale proxy caches from
+    /// `$TMPDIR` so VideoClipper never quietly accumulates gigabytes of leftover files.
+    static func cleanupStaleTempFiles(
+        maxExportAge: TimeInterval = 600,
+        maxProxyAge: TimeInterval = 24 * 3600,
+        maxProxyCacheBytes: Int64 = 500 * 1024 * 1024,
+        in directory: URL = FileManager.default.temporaryDirectory,
+        now: Date = Date()
+    ) -> Int {
+        let fm = FileManager.default
+        let exportPrefixes = [
+            "VideoClipperEdit-",
+            "VideoClipperEncode-",
+            "VideoClipperFFExport-",
+            "VideoClipperCopy-",
+            "VideoClipperTimeline-",
+        ]
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        var removed = 0
+        var remainingProxies: [(url: URL, mtime: Date, size: Int64)] = []
+
+        for url in urls {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("VideoClipper") else { continue }
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
+                  values.isRegularFile == true else { continue }
+            let mtime = values.contentModificationDate ?? .distantPast
+            let age = now.timeIntervalSince(mtime)
+            let size = Int64(values.fileSize ?? 0)
+
+            if exportPrefixes.contains(where: { name.hasPrefix($0) }) {
+                if age >= maxExportAge {
+                    try? fm.removeItem(at: url)
+                    removed += 1
+                }
+            } else if name.hasPrefix("VideoClipperProxy-") {
+                if name.hasSuffix(".log") || age >= maxProxyAge {
+                    if age >= (name.hasSuffix(".log") ? maxExportAge : maxProxyAge) {
+                        try? fm.removeItem(at: url)
+                        removed += 1
+                    }
+                } else {
+                    remainingProxies.append((url, mtime, size))
+                }
+            }
+        }
+
+        // Keep total proxy cache bounded (oldest evicted first).
+        var totalProxyBytes = remainingProxies.reduce(Int64(0)) { $0 + $1.size }
+        if totalProxyBytes > maxProxyCacheBytes {
+            for item in remainingProxies.sorted(by: { $0.mtime < $1.mtime }) {
+                guard totalProxyBytes > maxProxyCacheBytes else { break }
+                try? fm.removeItem(at: item.url)
+                totalProxyBytes -= item.size
+                removed += 1
+            }
+        }
+
+        return removed
+    }
+
     /// Converts `sourceURL` to a cached H.264/AAC `.mp4` playable by AVFoundation.
     static func ensurePlayableProxy(for sourceURL: URL) async throws -> URL {
         let output = cacheURL(for: sourceURL)
