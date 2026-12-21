@@ -225,8 +225,10 @@ nonisolated enum TimelineComposer {
         cropRect: CGRect?,
         range: (start: Double, end: Double)? = nil,
         muteAudio: Bool = false,
-        quality: ExportQuality = .h264Highest
+        quality: ExportQuality = .h264Highest,
+        metadataSourceURL: URL? = nil
     ) async throws -> URL {
+        let creationDate = await MediaProxy.readCreationDate(from: metadataSourceURL ?? sourceURL)
         let (composition, videoComposition) = try await makeComposition(
             layers: layers, sourceURL: sourceURL, reversedURL: reversedURL,
             rotationQuarters: rotationQuarters, cropRect: cropRect,
@@ -244,6 +246,7 @@ nonisolated enum TimelineComposer {
             throw TimelineComposerError.cannotBuild
         }
         session.videoComposition = videoComposition
+        ClipEditExporter.applyCreationDate(creationDate, to: session)
         if let range {
             session.timeRange = CMTimeRange(
                 start: CMTime(seconds: range.start, preferredTimescale: 600),
@@ -254,9 +257,12 @@ nonisolated enum TimelineComposer {
         try? FileManager.default.removeItem(at: output)
         try await session.export(to: output, as: .mp4)
         if let compressed = try await MediaProxy.compressMP4(
-            inputURL: output, quality: quality, muteAudio: muteAudio) {
+            inputURL: output, quality: quality, muteAudio: muteAudio, creationDate: creationDate) {
             try? FileManager.default.removeItem(at: output)
             return compressed
+        }
+        if let creationDate {
+            return await MediaProxy.stampCreationTime(on: output, date: creationDate, outputExtension: "mp4")
         }
         return output
     }

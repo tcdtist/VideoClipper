@@ -80,6 +80,7 @@ nonisolated enum MediaProxy {
             "VideoClipperEncode-",
             "VideoClipperFFExport-",
             "VideoClipperCopy-",
+            "VideoClipperStamp-",
             "VideoClipperTimeline-",
         ]
         guard let urls = try? fm.contentsOfDirectory(
@@ -161,6 +162,7 @@ nonisolated enum MediaProxy {
             "-i", sourceURL.path,
             "-map", "0:v:0",
             "-map", "0:a:0?",
+            "-map_metadata", "0",
             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", "libx264",
             "-preset", "fast",
@@ -179,6 +181,112 @@ nonisolated enum MediaProxy {
         return output
     }
 
+    /// Reads container `creation_time` / QuickTime creation date from `url`.
+    /// Tries AVFoundation first, falling back to `ffprobe` for containers like WebM/MKV.
+    static func readCreationDate(from url: URL) async -> Date? {
+        let asset = AVURLAsset(url: url)
+        if let item = try? await asset.load(.creationDate),
+           let date = try? await item.load(.dateValue) {
+            return date
+        }
+        guard let ffmpeg = findFFmpeg() else { return nil }
+        let ffprobe = ffmpeg.deletingLastPathComponent().appendingPathComponent("ffprobe")
+        guard FileManager.default.isExecutableFile(atPath: ffprobe.path) else { return nil }
+        let raw: String? = await withCheckedContinuation { continuation in
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = ffprobe
+            process.arguments = [
+                "-v", "error",
+                "-show_entries", "format_tags=creation_time",
+                "-of", "default=nw=1:nk=1",
+                url.path,
+            ]
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            process.terminationHandler = { proc in
+                guard proc.terminationStatus == 0 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let text = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: text?.isEmpty == false ? text : nil)
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(returning: nil)
+            }
+        }
+        guard let raw else { return nil }
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = isoFrac.date(from: raw) { return d }
+        let isoPlain = ISO8601DateFormatter()
+        isoPlain.formatOptions = [.withInternetDateTime]
+        return isoPlain.date(from: raw)
+    }
+
+    static func iso8601CreationTime(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    /// Stamps `creation_time` into the MP4/MOV `mvhd` header via instant stream copy
+    /// (zero re-encode). AVFoundation exports always overwrite `mvhd.creation_time`
+    /// with wall-clock time, so this keeps `ffprobe`, Photos, and media managers intact.
+    /// Also checks duration sanity; returns `mediaURL` unchanged if stamping fails.
+    static func stampCreationTime(
+        on mediaURL: URL,
+        date: Date,
+        outputExtension: String = "mp4"
+    ) async -> URL {
+        guard let ffmpeg = findFFmpeg() else { return mediaURL }
+        let fm = FileManager.default
+        let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
+        let token = UUID().uuidString
+        let temp = fm.temporaryDirectory.appendingPathComponent("VideoClipperStamp-\(token).\(ext)")
+        let errLog = fm.temporaryDirectory.appendingPathComponent("VideoClipperStamp-\(token).log")
+        try? fm.removeItem(at: temp)
+        try? fm.removeItem(at: errLog)
+        fm.createFile(atPath: errLog.path, contents: nil)
+        defer { try? fm.removeItem(at: errLog) }
+
+        let iso = iso8601CreationTime(date)
+        let args = [
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", mediaURL.path,
+            "-map", "0:v:0",
+            "-map", "0:a:0?",
+            "-map_metadata", "0",
+            "-metadata", "creation_time=\(iso)",
+            "-c", "copy",
+            "-movflags", "+faststart",
+            temp.path,
+        ]
+        do {
+            try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
+            let origDur = (try? await AVURLAsset(url: mediaURL).load(.duration).seconds) ?? 0
+            let stampedAsset = AVURLAsset(url: temp)
+            let playable = (try? await stampedAsset.load(.isPlayable)) ?? false
+            let stampedDur = (try? await stampedAsset.load(.duration).seconds) ?? 0
+            if playable, origDur <= 0 || abs(stampedDur - origDur) <= max(0.5, origDur * 0.02) {
+                try? fm.removeItem(at: mediaURL)
+                return temp
+            }
+            try? fm.removeItem(at: temp)
+            return mediaURL
+        } catch {
+            try? fm.removeItem(at: temp)
+            return mediaURL
+        }
+    }
+
     /// Re-encodes an exported MP4/MOV with controlled CRF bitrate via local ffmpeg so output
     /// sizes stay reasonable instead of ballooning under AVAssetExportPresetHighestQuality.
     /// Returns nil when ffmpeg is unavailable or the profile requests native max quality.
@@ -186,7 +294,8 @@ nonisolated enum MediaProxy {
         inputURL: URL,
         quality: ExportQuality,
         muteAudio: Bool,
-        outputExtension: String = "mp4"
+        outputExtension: String = "mp4",
+        creationDate: Date? = nil
     ) async throws -> URL? {
         guard quality != .h264Highest, let ffmpeg = findFFmpeg() else { return nil }
 
@@ -208,6 +317,10 @@ nonisolated enum MediaProxy {
         if !muteAudio {
             args.append(contentsOf: ["-map", "0:a:0?"])
         }
+        args.append(contentsOf: ["-map_metadata", "0"])
+        if let creationDate {
+            args.append(contentsOf: ["-metadata", "creation_time=\(iso8601CreationTime(creationDate))"])
+        }
         appendCodecArgs(to: &args, quality: quality, muteAudio: muteAudio)
         args.append(contentsOf: ["-movflags", "+faststart", temp.path])
 
@@ -223,7 +336,8 @@ nonisolated enum MediaProxy {
         sourceURL: URL,
         timeRange: CMTimeRange?,
         muteAudio: Bool,
-        outputExtension: String = "mp4"
+        outputExtension: String = "mp4",
+        creationDate: Date? = nil
     ) async throws -> URL {
         guard let ffmpeg = findFFmpeg() else {
             let ext = sourceURL.pathExtension.isEmpty ? "video" : sourceURL.pathExtension.lowercased()
@@ -258,6 +372,10 @@ nonisolated enum MediaProxy {
         } else {
             args.append(contentsOf: ["-map", "0:a:0?"])
         }
+        args.append(contentsOf: ["-map_metadata", "0"])
+        if let creationDate {
+            args.append(contentsOf: ["-metadata", "creation_time=\(iso8601CreationTime(creationDate))"])
+        }
         args.append(contentsOf: ["-c", "copy", "-movflags", "+faststart", temp.path])
 
         try await runFFmpeg(ffmpeg: ffmpeg, args: args, outputURL: temp, errLog: errLog)
@@ -277,7 +395,8 @@ nonisolated enum MediaProxy {
         outputShortEdge: CGFloat?,
         lockedAspect: CGFloat?,
         quality: ExportQuality,
-        outputExtension: String = "mp4"
+        outputExtension: String = "mp4",
+        creationDate: Date? = nil
     ) async throws -> URL {
         guard let ffmpeg = findFFmpeg() else {
             let ext = sourceURL.pathExtension.isEmpty ? "video" : sourceURL.pathExtension.lowercased()
@@ -318,6 +437,10 @@ nonisolated enum MediaProxy {
         baseArgs.append(contentsOf: ["-map", "0:v:0"])
         if !muteAudio {
             baseArgs.append(contentsOf: ["-map", "0:a:0?"])
+        }
+        baseArgs.append(contentsOf: ["-map_metadata", "0"])
+        if let creationDate {
+            baseArgs.append(contentsOf: ["-metadata", "creation_time=\(iso8601CreationTime(creationDate))"])
         }
 
         var filters: [String] = []

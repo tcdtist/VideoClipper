@@ -39,7 +39,8 @@ nonisolated enum ClipEditExporter {
         outputShortEdge: CGFloat? = nil,
         lockedAspect: CGFloat? = nil,
         quality: ExportQuality = .h264Highest,
-        preferredOutputExtension: String? = nil
+        preferredOutputExtension: String? = nil,
+        metadataSourceURL: URL? = nil
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard try await asset.loadTracks(withMediaType: .video).first != nil else {
@@ -48,6 +49,7 @@ nonisolated enum ClipEditExporter {
 
         let targetExt = (preferredOutputExtension?.lowercased() == "mov") ? "mov" : "mp4"
         let targetFileType: AVFileType = targetExt == "mov" ? .mov : .mp4
+        let creationDate = await MediaProxy.readCreationDate(from: metadataSourceURL ?? sourceURL)
 
         // Lossless fast-path: when there is NO crop and NO scale (only trim, rotation,
         // and/or stripping audio), remux via passthrough without re-encoding (0% CPU fan,
@@ -68,9 +70,15 @@ nonisolated enum ClipEditExporter {
                     timeRange: coversFullClip ? nil : safeTrimRange,
                     rotationQuarters: quarters,
                     muteAudio: muteAudio,
-                    outputExtension: targetExt)
+                    outputExtension: targetExt,
+                    creationDate: creationDate)
+                let stamped = if let creationDate {
+                    await MediaProxy.stampCreationTime(on: url, date: creationDate, outputExtension: targetExt)
+                } else {
+                    url
+                }
                 AppLog.export.info("export: lossless fast-path succeeded (trim=\(!coversFullClip, privacy: .public), quarters=\(quarters, privacy: .public), mute=\(muteAudio, privacy: .public))")
-                return url
+                return stamped
             } catch {
                 AppLog.export.error("export: AVFoundation passthrough failed (\(error.localizedDescription, privacy: .public)); trying ffmpeg stream copy")
             }
@@ -83,7 +91,8 @@ nonisolated enum ClipEditExporter {
                         sourceURL: sourceURL,
                         timeRange: coversFullClip ? nil : safeTrimRange,
                         muteAudio: muteAudio,
-                        outputExtension: targetExt
+                        outputExtension: targetExt,
+                        creationDate: creationDate
                     )
                     let copiedAsset = AVURLAsset(url: copied)
                     let playable = (try? await copiedAsset.load(.isPlayable)) ?? false
@@ -134,6 +143,7 @@ nonisolated enum ClipEditExporter {
                 throw ClipEditError.cannotCreateExportSession
             }
             exportSession.timeRange = exportRange
+            applyCreationDate(creationDate, to: exportSession)
 
             if let videoComposition = await makeVideoComposition(
                 asset: exportAsset,
@@ -158,13 +168,17 @@ nonisolated enum ClipEditExporter {
 
             do {
                 if let compressed = try await MediaProxy.compressMP4(
-                    inputURL: outputURL, quality: quality, muteAudio: muteAudio, outputExtension: targetExt) {
+                    inputURL: outputURL, quality: quality, muteAudio: muteAudio,
+                    outputExtension: targetExt, creationDate: creationDate) {
                     try? FileManager.default.removeItem(at: outputURL)
                     return compressed
                 }
             } catch {
                 try? FileManager.default.removeItem(at: outputURL)
                 throw error
+            }
+            if let creationDate {
+                return await MediaProxy.stampCreationTime(on: outputURL, date: creationDate, outputExtension: targetExt)
             }
             return outputURL
         } catch {
@@ -181,9 +195,28 @@ nonisolated enum ClipEditExporter {
                 outputShortEdge: outputShortEdge,
                 lockedAspect: lockedAspect,
                 quality: quality,
-                outputExtension: targetExt
+                outputExtension: targetExt,
+                creationDate: creationDate
             )
         }
+    }
+
+    static func applyCreationDate(_ date: Date?, to session: AVAssetExportSession) {
+        guard let date else { return }
+        let iso = MediaProxy.iso8601CreationTime(date)
+        let common = AVMutableMetadataItem()
+        common.identifier = .commonIdentifierCreationDate
+        common.value = iso as NSString
+        let qt = AVMutableMetadataItem()
+        qt.identifier = .quickTimeMetadataCreationDate
+        qt.value = iso as NSString
+        var items = session.metadata ?? []
+        items.removeAll {
+            $0.identifier == .commonIdentifierCreationDate
+                || $0.identifier == .quickTimeMetadataCreationDate
+        }
+        items.append(contentsOf: [common, qt])
+        session.metadata = items
     }
 
     /// Lossless trim, rotation, and/or audio-strip export via passthrough remuxing.
@@ -195,7 +228,8 @@ nonisolated enum ClipEditExporter {
         timeRange: CMTimeRange?,
         rotationQuarters quarters: Int,
         muteAudio: Bool,
-        outputExtension: String
+        outputExtension: String,
+        creationDate: Date?
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
         guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first else {
@@ -243,6 +277,7 @@ nonisolated enum ClipEditExporter {
         if let timeRange {
             exportSession.timeRange = timeRange
         }
+        applyCreationDate(creationDate, to: exportSession)
         let ext = outputExtension.lowercased() == "mov" ? "mov" : "mp4"
         let fileType: AVFileType = ext == "mov" ? .mov : .mp4
         let outputURL = FileManager.default.temporaryDirectory

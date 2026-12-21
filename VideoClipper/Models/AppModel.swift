@@ -1330,6 +1330,7 @@ final class AppModel {
         let quality = settings.exportQuality
         let srcExt = clip.url.pathExtension.lowercased()
         let preferredExt = (overwriteOriginal && srcExt == "mov") ? "mov" : "mp4"
+        let originalFileDates = ExportDestination.fileDates(of: clip.url)
         Task {
             var pendingTemp: URL?
             do {
@@ -1338,12 +1339,14 @@ final class AppModel {
                     rotationQuarters: quarters, cropRect: crop,
                     muteAudio: muteAudio, outputShortEdge: outputShortEdge,
                     lockedAspect: lockedAspect, quality: quality,
-                    preferredOutputExtension: preferredExt)
+                    preferredOutputExtension: preferredExt,
+                    metadataSourceURL: clip.url)
                 pendingTemp = temp
                 if overwriteOriginal {
                     pendingTemp = nil
                     try await self.finishOverwriteOriginal(
-                        clip, temp: temp, expectedDuration: range.duration.seconds)
+                        clip, temp: temp, expectedDuration: range.duration.seconds,
+                        preservedDates: originalFileDates)
                     return
                 }
                 guard let (destination, isOverwrite) = self.resolveDestination(
@@ -1357,7 +1360,8 @@ final class AppModel {
                 try ExportDestination.place(
                     temp, at: destination,
                     protecting: clip.url,
-                    allowOverwrite: isOverwrite
+                    allowOverwrite: isOverwrite,
+                    preservedDates: originalFileDates
                 )
                 pendingTemp = nil
                 // If container extension changed (.mov ↔ .mp4) on an update, drop old copy.
@@ -1391,16 +1395,19 @@ final class AppModel {
         let range = workAreaEnabled ? Self.layerSpan(of: clip) : nil
         let muteAudio = clip.removeAudioOnExport
         let quality = settings.exportQuality
+        let originalFileDates = ExportDestination.fileDates(of: clip.url)
         Task {
             do {
                 let temp = try await TimelineComposer.export(
                     layers: layers, sourceURL: clip.mediaURL, reversedURL: reversedURL,
                     rotationQuarters: quarters, cropRect: crop, range: range,
-                    muteAudio: muteAudio, quality: quality)
+                    muteAudio: muteAudio, quality: quality,
+                    metadataSourceURL: clip.url)
                 if overwriteOriginal {
                     let expected = range.map { $0.end - $0.start }
                     try await self.finishOverwriteOriginal(
-                        clip, temp: temp, expectedDuration: expected)
+                        clip, temp: temp, expectedDuration: expected,
+                        preservedDates: originalFileDates)
                     return
                 }
                 guard let (destination, isOverwrite) = self.resolveDestination(
@@ -1412,7 +1419,8 @@ final class AppModel {
                 try ExportDestination.place(
                     temp, at: destination,
                     protecting: clip.url,
-                    allowOverwrite: isOverwrite
+                    allowOverwrite: isOverwrite,
+                    preservedDates: originalFileDates
                 )
                 clip.workingOutputURL = destination
                 clip.exportState = .done(destination)
@@ -1427,7 +1435,12 @@ final class AppModel {
     /// Atomically replaces `clip.url` with the freshly exported file, then resets
     /// staged edits and reloads playback so edits are never double-applied.
     /// Aborts safely if the exported file is unplayable or unexpectedly truncated.
-    private func finishOverwriteOriginal(_ clip: Clip, temp: URL, expectedDuration: Double? = nil) async throws {
+    private func finishOverwriteOriginal(
+        _ clip: Clip,
+        temp: URL,
+        expectedDuration: Double? = nil,
+        preservedDates: (creation: Date?, modification: Date?)? = nil
+    ) async throws {
         let outAsset = AVURLAsset(url: temp)
         let playable = (try? await outAsset.load(.isPlayable)) ?? false
         guard playable else {
@@ -1464,7 +1477,8 @@ final class AppModel {
             temp, at: clip.url,
             protecting: nil,
             allowOverwrite: true,
-            moveReplacedToTrash: settings.moveOriginalToTrashOnOverwrite
+            moveReplacedToTrash: settings.moveOriginalToTrashOnOverwrite,
+            preservedDates: preservedDates
         )
         await clip.reloadFromDisk()
         clip.exportState = .done(clip.url)

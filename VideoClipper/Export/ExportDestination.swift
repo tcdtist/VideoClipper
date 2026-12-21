@@ -75,14 +75,30 @@ nonisolated enum ExportDestination {
         }
     }
 
+    static func fileDates(of url: URL) -> (creation: Date?, modification: Date?) {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return (attrs?[.creationDate] as? Date, attrs?[.modificationDate] as? Date)
+    }
+
+    static func applyFileDates(_ dates: (creation: Date?, modification: Date?), to url: URL) {
+        var updates: [FileAttributeKey: Any] = [:]
+        if let creation = dates.creation { updates[.creationDate] = creation }
+        if let modification = dates.modification { updates[.modificationDate] = modification }
+        guard !updates.isEmpty else { return }
+        try? FileManager.default.setAttributes(updates, ofItemAtPath: url.path)
+    }
+
     /// Safely writes `tempURL` to `destination` (atomically replacing an existing
     /// working copy when `allowOverwrite` is true). Refuses to overwrite `protectURL`.
+    /// When `preserveDatesFrom` or `preservedDates` is supplied, restores filesystem
+    /// creation & modification timestamps on `destination` after placement.
     static func place(
         _ tempURL: URL,
         at destination: URL,
         protecting protectURL: URL? = nil,
         allowOverwrite: Bool = false,
-        moveReplacedToTrash: Bool = false
+        moveReplacedToTrash: Bool = false,
+        preservedDates: (creation: Date?, modification: Date?)? = nil
     ) throws {
         if let protectURL,
            destination.standardizedFileURL == protectURL.standardizedFileURL {
@@ -110,10 +126,12 @@ nonisolated enum ExportDestination {
                         // Rename back to a clean filename inside Trash if possible, or move directly.
                         try? fm.trashItem(at: backupURL, resultingItemURL: nil)
                     }
+                    if let preservedDates { applyFileDates(preservedDates, to: destination) }
                     return
                 }
             }
             if (try? fm.replaceItemAt(destination, withItemAt: tempURL)) != nil {
+                if let preservedDates { applyFileDates(preservedDates, to: destination) }
                 return
             }
             try? fm.removeItem(at: destination)
@@ -124,6 +142,7 @@ nonisolated enum ExportDestination {
             try fm.copyItem(at: tempURL, to: destination)
             try? fm.removeItem(at: tempURL)
         }
+        if let preservedDates { applyFileDates(preservedDates, to: destination) }
     }
 
     private static func dateStamp(_ date: Date) -> String {
