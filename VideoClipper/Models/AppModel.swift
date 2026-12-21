@@ -1017,7 +1017,7 @@ final class AppModel {
         if activeTool == .crop {
             cropEntrySnapshot = clip.editSnapshot()
             if !clip.isCropped {
-                // Pre-select the configured default ratio (9:19) for fast one-Enter workflow.
+                // Pre-select the configured default ratio (Free by default).
                 clip.cropAspect = settings.defaultCropAspect
                 clip.cropRect = Self.fittedCrop(aspect: clip.cropAspect, in: clip)
             }
