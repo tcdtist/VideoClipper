@@ -149,7 +149,12 @@ struct MainView: View {
                             videoRect: EditMath.fit(aspect: clip.rotatedAspect, in: geo.size),
                             aspect: clip.cropAspect == .freeform ? nil : (clip.cropAspect.ratio ?? clip.rotatedAspect),
                             cropRect: Bindable(clip).cropRect,
-                            onEditBegan: { model.recordUndo() }
+                            onEditBegan: { model.recordUndo() },
+                            onEdgeResizeBegan: {
+                                // Match Photo2Mac: dragging an edge handle unlocks a preset ratio into Free
+                                // so Export/Scale follow the dragged framing without distortion.
+                                clip.cropAspect = .freeform
+                            }
                         )
                     }
                     if model.activeTool == .timeline,

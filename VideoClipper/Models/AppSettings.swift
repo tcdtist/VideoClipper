@@ -301,7 +301,7 @@ final class AppSettings {
            let decoded = try? JSONDecoder().decode(CropAspect.self, from: data) {
             self.defaultCropAspect = decoded
         } else {
-            self.defaultCropAspect = .freeform
+            self.defaultCropAspect = .nineNineteen
         }
     }
 

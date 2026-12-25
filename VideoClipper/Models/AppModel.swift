@@ -1118,7 +1118,7 @@ final class AppModel {
         if activeTool == .crop {
             cropEntrySnapshot = clip.editSnapshot()
             if !clip.isCropped {
-                // Pre-select the configured default ratio (Free by default).
+                // Pre-select the configured default ratio (9:19 by default); edge handles still resize freely.
                 clip.cropAspect = settings.defaultCropAspect
                 clip.cropRect = Self.fittedCrop(aspect: clip.cropAspect, in: clip)
             }

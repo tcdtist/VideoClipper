@@ -773,6 +773,16 @@ struct AppModelTests {
         #expect(model.clips.count == 1)
         #expect(model.statusToast?.message.contains("exporting") == true)
     }
+
+    // MARK: - Default crop ratio
+
+    @Test func defaultCropAspectIsNineNineteen() {
+        let suiteName = "VideoClipperTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.defaultCropAspect == .nineNineteen)
+    }
 }
 
 private extension ExportState {

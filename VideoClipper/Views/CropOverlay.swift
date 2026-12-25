@@ -3,10 +3,10 @@
 //  VideoClipper
 //
 //  Mac-native crop interaction (replaces ClipShot's pinch-to-frame): a draggable crop
-//  rectangle with corner handles (and edge handles in Free mode), drawn over the
-//  displayed video. The crop rect binding is normalized (0…1, top-left origin) in
-//  the displayed post-rotation frame — the exporter's coordinate space. When `aspect`
-//  is nil, edges and corners resize freely in any direction.
+//  rectangle with corner and edge handles drawn over the displayed video. The crop
+//  rect binding is normalized (0…1, top-left origin) in the displayed post-rotation
+//  frame — the exporter's coordinate space. Corners preserve `aspect` when locked
+//  (or resize freely when nil); edge handles always resize freely on their axis.
 //
 
 import SwiftUI
@@ -20,6 +20,9 @@ struct CropOverlay: View {
     /// Fired once per move/resize drag, before its first change — the undo hook
     /// (crop drags mutate the binding directly).
     var onEditBegan: () -> Void = {}
+    /// Fired once when dragging an edge handle while a locked aspect is active,
+    /// allowing the host to unlock the aspect (e.g. switch to Free) cleanly.
+    var onEdgeResizeBegan: () -> Void = {}
 
     /// Crop at gesture start, in display coordinates; nil when no drag is running.
     @State private var dragStart: CGRect?
@@ -55,23 +58,21 @@ struct CropOverlay: View {
                 .position(x: displayCrop.midX, y: displayCrop.midY)
                 .gesture(moveGesture)
 
-            if aspect == nil {
-                ForEach(Edge.allCases, id: \.self) { edge in
-                    let point = edge.point(of: displayCrop)
-                    let isHorizontal = edge.isHorizontal
-                    let visualW: CGFloat = isHorizontal ? 24 : 5
-                    let visualH: CGFloat = isHorizontal ? 5 : 24
-                    let hitW: CGFloat = isHorizontal ? max(24, displayCrop.width - handleHitSize) : handleHitSize
-                    let hitH: CGFloat = isHorizontal ? handleHitSize : max(24, displayCrop.height - handleHitSize)
-                    Capsule()
-                        .fill(.white)
-                        .frame(width: visualW, height: visualH)
-                        .shadow(radius: 1.5)
-                        .frame(width: hitW, height: hitH)
-                        .contentShape(.rect)
-                        .position(point)
-                        .gesture(edgeResizeGesture(edge: edge))
-                }
+            ForEach(Edge.allCases, id: \.self) { edge in
+                let point = edge.point(of: displayCrop)
+                let isHorizontal = edge.isHorizontal
+                let visualW: CGFloat = isHorizontal ? 24 : 5
+                let visualH: CGFloat = isHorizontal ? 5 : 24
+                let hitW: CGFloat = isHorizontal ? max(24, displayCrop.width - handleHitSize) : handleHitSize
+                let hitH: CGFloat = isHorizontal ? handleHitSize : max(24, displayCrop.height - handleHitSize)
+                Capsule()
+                    .fill(.white)
+                    .frame(width: visualW, height: visualH)
+                    .shadow(radius: 1.5)
+                    .frame(width: hitW, height: hitH)
+                    .contentShape(.rect)
+                    .position(point)
+                    .gesture(edgeResizeGesture(edge: edge))
             }
 
             ForEach(Corner.allCases, id: \.self) { corner in
@@ -169,7 +170,10 @@ struct CropOverlay: View {
     private func edgeResizeGesture(edge: Edge) -> some Gesture {
         DragGesture(coordinateSpace: .local)
             .onChanged { value in
-                if dragStart == nil { onEditBegan() }
+                if dragStart == nil {
+                    onEditBegan()
+                    if aspect != nil { onEdgeResizeBegan() }
+                }
                 let start = dragStart ?? displayCrop
                 dragStart = start
                 var next = start
