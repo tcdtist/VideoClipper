@@ -172,8 +172,16 @@ struct AppCommands: Commands {
             Button("Next Clip") { model.selectNeighbor(offset: 1) }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
             Divider()
-            Button("Remove Clip") { model.selectedClip.map { model.remove($0) } }
-                .keyboardShortcut(.delete, modifiers: .command)
+            Button("Move to Trash") {
+                if model.isEditingNote {
+                    NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
+                } else {
+                    model.trashSelectedClip()
+                }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(!model.isEditingNote && model.selectedClip == nil)
+            Button("Remove from Bin") { model.selectedClip.map { model.remove($0) } }
                 .disabled(model.selectedClip == nil)
         }
 

@@ -202,6 +202,27 @@ struct MainView: View {
                         .animation(minimapSpring, value: minimapVisible)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let toast = model.statusToast {
+                    HStack(spacing: 8) {
+                        Image(systemName: toast.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(toast.message)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: model.statusToast)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: model.selectedClipID) { resetZoom() }

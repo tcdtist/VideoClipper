@@ -684,6 +684,95 @@ struct AppModelTests {
         let clipboard = try #require(copied)
         #expect(clipboard.contains(folder.appendingPathComponent("01_t0.20s.jpg").path))
     }
+
+    // MARK: - Move to Trash
+
+    @Test func moveToTrashAdvancesToNextClipInBinAndClearsReopenHistory() throws {
+        let model = AppModel()
+        var trashed: [URL] = []
+        model.trashFile = { trashed.append($0) }
+
+        model.addClips(urls: [url("a")])
+        let first = try #require(model.clips.first)
+        model.remove(first) // pushes "a" into recentlyClosedURLs
+        model.addClips(urls: [url("a"), url("b"), url("c")]) // selects "a" at index 0
+        let clipA = try #require(model.selectedClip)
+
+        let ok = model.moveToTrash(clipA)
+        #expect(ok)
+        #expect(trashed == [url("a").standardizedFileURL])
+        #expect(model.clips.map(\.url) == [url("b"), url("c")])
+        #expect(model.selectedClip?.url == url("b"))
+        #expect(model.recentlyClosedURLs.isEmpty)
+        #expect(model.statusToast?.message.contains("a.mov") == true)
+    }
+
+    @Test func moveToTrashOnLastClipInBinSelectsPrevious() throws {
+        let model = AppModel()
+        model.trashFile = { _ in }
+
+        model.addClips(urls: [url("a"), url("b")])
+        model.select(model.clips[1])
+        let clipB = try #require(model.selectedClip)
+
+        #expect(model.moveToTrash(clipB))
+        #expect(model.clips.map(\.url) == [url("a")])
+        #expect(model.selectedClip?.url == url("a"))
+    }
+
+    @Test func moveToTrashOnOnlyClipOpensNextSiblingVideo() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppModelTrashSibling-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let v1 = dir.appendingPathComponent("clip1.mov")
+        let v2 = dir.appendingPathComponent("clip2.mp4")
+        let note = dir.appendingPathComponent("notes.txt")
+        let hidden = dir.appendingPathComponent(".hidden.mov")
+        for file in [v1, v2, note, hidden] {
+            FileManager.default.createFile(atPath: file.path, contents: Data())
+        }
+
+        let model = AppModel()
+        model.trashFile = { url in try FileManager.default.removeItem(at: url) }
+        model.addClips(urls: [v1])
+        let clip1 = try #require(model.selectedClip)
+
+        #expect(model.moveToTrash(clip1))
+        #expect(!FileManager.default.fileExists(atPath: v1.path))
+        #expect(model.clips.count == 1)
+        #expect(model.selectedClip?.url.standardizedFileURL == v2.standardizedFileURL)
+    }
+
+    @Test func moveToTrashFailureKeepsClipSelectedAndReportsError() throws {
+        struct TrashError: LocalizedError {
+            var errorDescription: String? { "Permission denied" }
+        }
+        let model = AppModel()
+        model.trashFile = { _ in throw TrashError() }
+        model.addClips(urls: [url("a"), url("b")])
+        let clipA = try #require(model.selectedClip)
+
+        #expect(!model.moveToTrash(clipA))
+        #expect(model.clips.count == 2)
+        #expect(model.selectedClip?.id == clipA.id)
+        #expect(model.errorMessage?.contains("Permission denied") == true)
+    }
+
+    @Test func moveToTrashRefusesWhileExporting() throws {
+        let model = AppModel()
+        var trashedCount = 0
+        model.trashFile = { _ in trashedCount += 1 }
+        model.addClips(urls: [url("a")])
+        let clipA = try #require(model.selectedClip)
+        clipA.exportState = .exporting
+
+        #expect(!model.moveToTrash(clipA))
+        #expect(trashedCount == 0)
+        #expect(model.clips.count == 1)
+        #expect(model.statusToast?.message.contains("exporting") == true)
+    }
 }
 
 private extension ExportState {

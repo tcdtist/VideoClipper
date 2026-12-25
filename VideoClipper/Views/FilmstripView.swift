@@ -79,7 +79,8 @@ struct FilmstripView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([clip.url])
             }
             Divider()
-            Button("Remove from Bin", role: .destructive) { model.remove(clip) }
+            Button("Remove from Bin") { model.remove(clip) }
+            Button("Move to Trash", role: .destructive) { model.moveToTrash(clip) }
         }
     }
 

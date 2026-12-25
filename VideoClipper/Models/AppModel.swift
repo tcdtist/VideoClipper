@@ -21,6 +21,13 @@ final class AppModel {
     var isPlaying = false
     var currentTime: Double = 0
     var errorMessage: String?
+    /// Transient status toast shown at the bottom of the canvas (e.g. after moving a clip to Trash).
+    struct StatusToast: Identifiable, Equatable {
+        let id = UUID()
+        let icon: String
+        let message: String
+    }
+    var statusToast: StatusToast?
     /// Transient confirmation label after saving or copying a PNG frame.
     var lastFrameFeedback: String?
     /// Shown once before the first video export when settings haven't been confirmed yet.
@@ -76,6 +83,11 @@ final class AppModel {
     @ObservationIgnored private var timelineGeneration = 0
     @ObservationIgnored private var timelineRebuildTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    /// Injectable file-trashing action (defaults to moving to the macOS Trash).
+    @ObservationIgnored var trashFile: (URL) throws -> Void = { url in
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
     /// Snapshot captured on entering Crop mode so Cancel/Esc restores cleanly.
     @ObservationIgnored private var cropEntrySnapshot: EditSnapshot?
     @ObservationIgnored private var pendingExportClipID: Clip.ID?
@@ -111,6 +123,36 @@ final class AppModel {
 
     // MARK: - Bin
 
+    static func isSupportedVideoURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if MediaProxy.extraExtensions.contains(ext) { return true }
+        let type = UTType(filenameExtension: ext)
+        return type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true
+    }
+
+    /// Supported video files in `dir`, sorted in Finder's natural order.
+    static func siblingVideos(in dir: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        return files
+            .filter { url in
+                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                return !isDir && isSupportedVideoURL(url)
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    func showToast(icon: String, message: String) {
+        toastTask?.cancel()
+        let toast = StatusToast(icon: icon, message: message)
+        statusToast = toast
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled, self.statusToast?.id == toast.id else { return }
+            self.statusToast = nil
+        }
+    }
+
     /// Adds dropped/opened URLs that look like videos and focuses the editor on the
     /// first clip of the batch. Re-dropping a file already in the bin focuses that
     /// clip instead. Returns true when the drop did something (added or focused).
@@ -118,10 +160,7 @@ final class AppModel {
     func addClips(urls: [URL]) -> Bool {
         let accepted = urls.filter { url in
             guard !clips.contains(where: { $0.url == url }) else { return false }
-            let ext = url.pathExtension.lowercased()
-            if MediaProxy.extraExtensions.contains(ext) { return true }
-            let type = UTType(filenameExtension: ext)
-            return type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true
+            return Self.isSupportedVideoURL(url)
         }
         guard !accepted.isEmpty else {
             if let existing = urls.lazy.compactMap({ url in self.clips.first(where: { $0.url == url }) }).first {
@@ -220,19 +259,81 @@ final class AppModel {
         rememberClosedURL(clip.url)
         clips.remove(at: index)
         if selectedClipID == clip.id {
+            advanceAfterRemoving(at: index, nextSiblingURL: nil)
+        }
+    }
+
+    /// Moves the currently selected clip to the macOS Trash (⌘⌫).
+    func trashSelectedClip() {
+        guard let clip = selectedClip else { return }
+        moveToTrash(clip)
+    }
+
+    /// Moves `clip` to the macOS Trash and advances to the next clip in the bin
+    /// (or the next/previous sibling video in the same folder if the bin becomes
+    /// empty), without closing the window or quitting the app.
+    @discardableResult
+    func moveToTrash(_ clip: Clip) -> Bool {
+        guard let index = clips.firstIndex(where: { $0.id == clip.id }) else { return false }
+        let url = clip.url.standardizedFileURL
+        let name = clip.url.lastPathComponent
+        if clip.exportState.isExporting {
+            showToast(icon: "exclamationmark.triangle.fill", message: "Can't trash while exporting \"\(name)\"")
+            return false
+        }
+
+        let wasSelected = selectedClipID == clip.id
+        // Capture the next (or previous) sibling before trashing when this is the last clip in the bin.
+        let nextSiblingURL: URL? = {
+            guard wasSelected, clips.count == 1 else { return nil }
+            let siblings = Self.siblingVideos(in: url.deletingLastPathComponent())
+            guard let pos = siblings.firstIndex(where: { $0.standardizedFileURL == url }) else {
+                return nil
+            }
+            if pos + 1 < siblings.count { return siblings[pos + 1] }
+            if pos > 0 { return siblings[pos - 1] }
+            return nil
+        }()
+
+        if wasSelected {
             player.pause()
             isPlaying = false
-            selectedClipID = nil
-            player.replaceCurrentItem(with: nil)
-            if let next = clips.indices.contains(index) ? clips[index] : clips.last {
-                select(next)
-            } else {
-                activeTool = nil
-                isFramingSegment = false
-                isFramingFullSource = false
-                selectedLayerID = nil
-                currentTime = 0
-            }
+        }
+
+        do {
+            try trashFile(url)
+        } catch {
+            errorMessage = "Couldn't move \"\(name)\" to Trash: \(error.localizedDescription)"
+            return false
+        }
+
+        recentlyClosedURLs.removeAll { $0.standardizedFileURL == url }
+        clips.remove(at: index)
+        if wasSelected {
+            advanceAfterRemoving(at: index, nextSiblingURL: nextSiblingURL)
+        }
+
+        showToast(icon: "trash.fill", message: "Moved \"\(name)\" to Trash")
+        return true
+    }
+
+    private func advanceAfterRemoving(at index: Int, nextSiblingURL: URL?) {
+        player.pause()
+        isPlaying = false
+        selectedClipID = nil
+        player.replaceCurrentItem(with: nil)
+        activeTool = nil
+        isFramingSegment = false
+        isFramingFullSource = false
+        selectedLayerID = nil
+        selectedStrokeID = nil
+        highlightedMarkerID = nil
+        workAreaEnabled = false
+        currentTime = 0
+        if let next = clips.indices.contains(index) ? clips[index] : clips.last {
+            select(next)
+        } else if let nextSiblingURL {
+            addClips(urls: [nextSiblingURL])
         }
     }
 
